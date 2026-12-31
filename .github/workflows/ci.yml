@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Unlock repository vault (when STDQ_REPO_KEY is set)
+        env:
+          STDQ_REPO_KEY: ${{ secrets.STDQ_REPO_KEY }}
+        run: |
+          if [ -n "$STDQ_REPO_KEY" ]; then
+            node scripts/repo-vault.mjs unlock
+            echo "VAULT_UNLOCKED=true" >> "$GITHUB_ENV"
+          else
+            echo "STDQ_REPO_KEY secret not set; running static verification only."
+            echo "VAULT_UNLOCKED=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate desktop app icons
+        run: node scripts/generate-icon.mjs
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit & Integration Tests
+        if: ${{ env.VAULT_UNLOCKED == 'true' }}
+        run: pnpm test
+
+      - name: Build all shells
+        if: ${{ env.VAULT_UNLOCKED == 'true' }}
+        run: pnpm build
+
+      - name: Secret scan across source and build outputs
+        run: pnpm security:scan
+
+      - name: Dependency audit
+        run: pnpm audit --audit-level=high
+        continue-on-error: true

@@ -1,0 +1,22 @@
+{
+  "name": "@std-quora/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@std-quora/providers": "workspace:*",
+    "@std-quora/quota": "workspace:*",
+    "@std-quora/shared": "workspace:*",
+    "@std-quora/storage": "workspace:*"
+  }
+}

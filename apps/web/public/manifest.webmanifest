@@ -1,0 +1,17 @@
+{
+  "name": "STD QUORA",
+  "short_name": "STD QUORA",
+  "description": "Personal BYOK-first multi-provider AI workspace",
+  "start_url": "/StdQuora/",
+  "scope": "/StdQuora/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "/StdQuora/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

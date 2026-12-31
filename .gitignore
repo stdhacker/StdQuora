@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+out/
+build/
+release/
+release-apks/
+*.tsbuildinfo
+
+# Environment & local secrets (never commit real keys)
+.env
+.env.local
+.env.*.local
+.dev.vars
+
+# Capacitor native build artifacts
+apps/mobile/android/app/build/
+apps/mobile/android/.gradle/
+apps/mobile/android/local.properties
+*.keystore
+*.jks
+
+# Desktop packaging outputs
+apps/desktop/dist-electron/
+*.exe
+*.msi
+*.AppImage
+*.dmg
+
+# Logs & OS files
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+coverage/

@@ -1,0 +1,39 @@
+name: Release All Platforms
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  desktop:
+    needs: verify
+    uses: ./.github/workflows/release-desktop.yml
+    secrets: inherit
+
+  android:
+    needs: verify
+    uses: ./.github/workflows/release-android.yml
+    secrets: inherit
+
+  publish-release:
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-artifacts/**/*

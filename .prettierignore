@@ -1,0 +1,9 @@
+node_modules
+dist
+out
+build
+coverage
+pnpm-lock.yaml
+apps/mobile/android
+.wrangler
+.stdq-repo-vault.enc

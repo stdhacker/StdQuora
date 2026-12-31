@@ -1,0 +1,59 @@
+name: Release Windows Desktop (Electron)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Unlock repository vault
+        env:
+          STDQ_REPO_KEY: ${{ secrets.STDQ_REPO_KEY }}
+        run: |
+          if (-not $env:STDQ_REPO_KEY) {
+            Write-Error "STDQ_REPO_KEY GitHub repository secret is required to unlock protected release configuration."
+            exit 1
+          }
+          node scripts/repo-vault.mjs unlock
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate desktop app icons
+        run: node scripts/generate-icon.mjs
+
+      - name: Build & Package Windows EXE (Setup Installer + Portable)
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: pnpm --filter @std-quora/desktop package:win
+
+      - name: Scan built Electron outputs for secrets
+        run: pnpm security:scan
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: std-quora-windows
+          path: |
+            apps/desktop/dist-electron/*.exe
+            apps/desktop/dist-electron/*.blockmap
+            apps/desktop/dist-electron/latest.yml
+          if-no-files-found: warn

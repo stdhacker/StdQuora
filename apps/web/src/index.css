@@ -1,3 +1,69 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
-@source "../../../packages/ui/src";
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  :root {
+    --web-bg: #f8fafc;
+    --web-surface: #ffffff;
+    --web-surface-2: #f1f5f9;
+    --web-border: rgba(15, 23, 42, 0.1);
+    --web-text: #0f172a;
+    --web-muted: #475569;
+    font-family:
+      "Inter",
+      "Geist",
+      "Segoe UI Variable Text",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  html.dark {
+    --web-bg: #070b12;
+    --web-surface: #0d131f;
+    --web-surface-2: #111927;
+    --web-border: rgba(148, 163, 184, 0.14);
+    --web-text: #f1f5f9;
+    --web-muted: #94a3b8;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--web-bg);
+    color: var(--web-text);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family:
+      "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid #22d3ee;
+    outline-offset: 2px;
+  }
+}
+
+.hero-grid {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

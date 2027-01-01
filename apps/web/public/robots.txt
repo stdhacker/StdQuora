@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://stdhacker.github.io/StdQuora/sitemap.xml

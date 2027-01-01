@@ -6,9 +6,9 @@
 
 **Private Multi-Provider AI Desktop, Android & Web Studio — BYOK Security, Local-First Memory & Quota Intelligence**
 
-[![Download STD QUORA v3.1.0 Setup](<https://img.shields.io/badge/Download_v3.1.0_(Windows_Setup_.exe)-16a34a?style=for-the-badge&logo=windows&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/latest)
-[![Download STD QUORA v3.1.0 Portable](<https://img.shields.io/badge/Download_v3.1.0_(Windows_Portable_.exe)-059669?style=for-the-badge&logo=windows&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/latest)
-[![Download STD QUORA v3.1.0 APK](<https://img.shields.io/badge/Download_v3.1.0_(Android_.apk)-15803d?style=for-the-badge&logo=android&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/latest)
+[![Download STD QUORA v3.1.0 Setup](<https://img.shields.io/badge/Download_v3.1.0_(Windows_Setup_.exe)-16a34a?style=for-the-badge&logo=windows&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/download/v3.1.0/STD.QUORA-Setup-3.1.0.exe)
+[![Download STD QUORA v3.1.0 Portable](<https://img.shields.io/badge/Download_v3.1.0_(Windows_Portable_.exe)-059669?style=for-the-badge&logo=windows&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/download/v3.1.0/STD.QUORA-3.1.0-portable.exe)
+[![Download STD QUORA v3.1.0 APK](<https://img.shields.io/badge/Download_v3.1.0_(Android_.apk)-15803d?style=for-the-badge&logo=android&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/download/v3.1.0/STD-QUORA-v3.1.0-Android-Signed.apk)
 
 </div>
 

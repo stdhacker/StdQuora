@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { NormalizedChunk, ProviderAdapter } from "@std-quora/providers";
 import type { ModelInfo, NeutralMessage, ProviderConnection } from "@std-quora/shared";
 import { classifyTask } from "./classifier.ts";
+import { isConnectionInCooldown, selectEligibleConnections } from "./index.ts";
 import { buildRoutePlan, executeRoutedStream } from "./router.ts";
 
 const makeMsg = (text: string, extraParts: NeutralMessage["parts"] = []): NeutralMessage => ({
@@ -506,5 +507,42 @@ describe("executeRoutedStream failover & no-key-rotation rules", () => {
       expect(done.fallbackOccurred).toBe(true);
       expect(done.candidate.connection.id).toBe("g-acct-2");
     }
+  });
+
+  it("deprioritizes rate-limited connections during active cooldown while preferring healthy backups", () => {
+    const now = Date.now();
+    const recentFail = new Date(now - 5_000).toISOString();
+    const conns: ProviderConnection[] = [
+      {
+        id: "c-cool",
+        providerId: "google-gemini",
+        ownerScope: "local-user",
+        label: "Default Cooling Down",
+        secureCredentialReference: "r1",
+        maskedSuffix: "••••1111",
+        isDefault: true,
+        enabled: true,
+        priority: 1,
+        status: "rate-limited",
+        lastFailedRequestAt: recentFail,
+      },
+      {
+        id: "c-healthy",
+        providerId: "google-gemini",
+        ownerScope: "local-user",
+        label: "Healthy Secondary",
+        accountIdentity: "Acct 2",
+        secureCredentialReference: "r2",
+        maskedSuffix: "••••2222",
+        isDefault: false,
+        enabled: true,
+        priority: 2,
+        status: "healthy",
+      },
+    ];
+
+    expect(isConnectionInCooldown(conns[0]!, now)).toBe(true);
+    const ordered = selectEligibleConnections(conns, "google-gemini", undefined, now);
+    expect(ordered[0]?.id).toBe("c-healthy");
   });
 });

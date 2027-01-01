@@ -17,6 +17,8 @@ describe("Electron security hardening, %APPDATA%\\STD QUORA directory & SQLite p
     expect(mainSrc).toContain("will-navigate");
     expect(mainSrc).toContain("safeStorage.isEncryptionAvailable()");
     expect(mainSrc).toContain("Content-Security-Policy");
+    expect(mainSrc).toContain("PORTABLE_EXECUTABLE_DIR");
+    expect(mainSrc).toContain("MAX_APP_LOG_BYTES");
   });
 
   it("exposes only allowlisted vault, store & memory methods in preload", () => {
@@ -38,7 +40,7 @@ describe("Electron security hardening, %APPDATA%\\STD QUORA directory & SQLite p
       expect(existsSync(join(dataDir, "attachments"))).toBe(true);
       expect(existsSync(join(dataDir, "indexes"))).toBe(true);
       expect(existsSync(join(dataDir, "logs"))).toBe(true);
-      expect(db1.getSchemaVersion()).toBe(1);
+      expect(db1.getSchemaVersion()).toBe(2);
 
       const now = new Date().toISOString();
       db1.saveMemoryWorkspaceSnapshot({
@@ -138,8 +140,40 @@ describe("Electron security hardening, %APPDATA%\\STD QUORA directory & SQLite p
       writeFileSync(corruptTarget, "NOT_A_VALID_SQLITE_HEADER_BYTES");
       const dbRecovered = new SqliteMemoryDatabase(dataDir);
       expect(dbRecovered.corruptionRecovered).toBe(true);
-      expect(dbRecovered.getSchemaVersion()).toBe(1);
+      expect(dbRecovered.getSchemaVersion()).toBe(2);
+
+      // Verify persona_id persists across restarts via incremental upserts
+      dbRecovered.writeChatsPayload({
+        conversations: [
+          {
+            id: "conv-mig-1",
+            title: "Persona Persisted Chat",
+            projectId: "proj-1",
+            personaId: "cyber-auditor",
+            createdAt: now,
+            updatedAt: now,
+            mode: "smart",
+            pinned: false,
+            retentionDays: 3,
+          },
+        ],
+        messages: [
+          {
+            id: "msg-mig-1",
+            conversationId: "conv-mig-1",
+            role: "user",
+            createdAt: now,
+            parts: [{ type: "text", text: "Check SQLite v2 migration" }],
+          },
+        ],
+      });
       dbRecovered.close();
+
+      const dbReopened = new SqliteMemoryDatabase(dataDir);
+      const reloadedChats = dbReopened.readChatsPayload();
+      expect(reloadedChats.conversations[0]?.personaId).toBe("cyber-auditor");
+      expect(reloadedChats.messages).toHaveLength(1);
+      dbReopened.close();
       expect(existsSync(corruptTarget)).toBe(true);
     } finally {
       try {

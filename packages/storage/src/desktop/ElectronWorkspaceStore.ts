@@ -42,6 +42,10 @@ export interface ElectronDesktopStoreBridge {
     version: string;
   }): Promise<{ ok: boolean; filePath?: string; verified?: boolean; message?: string }>;
   installUpdate?(): Promise<{ ok: boolean; message?: string }>;
+  getLoginItemSettings?(): Promise<{ openAtLogin: boolean; supported: boolean }>;
+  setLoginItemSettings?(
+    openAtLogin: boolean,
+  ): Promise<{ openAtLogin: boolean; supported: boolean }>;
   winMinimize?(): Promise<void>;
   winMaximize?(): Promise<boolean>;
   winClose?(): Promise<void>;

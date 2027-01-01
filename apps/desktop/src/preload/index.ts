@@ -63,6 +63,18 @@ const desktopBridge = {
     }>,
   installUpdate: (): Promise<{ ok: boolean; message?: string }> =>
     ipcRenderer.invoke("desktop:install-update") as Promise<{ ok: boolean; message?: string }>,
+  getLoginItemSettings: (): Promise<{ openAtLogin: boolean; supported: boolean }> =>
+    ipcRenderer.invoke("desktop:get-login-item") as Promise<{
+      openAtLogin: boolean;
+      supported: boolean;
+    }>,
+  setLoginItemSettings: (
+    openAtLogin: boolean,
+  ): Promise<{ openAtLogin: boolean; supported: boolean }> =>
+    ipcRenderer.invoke("desktop:set-login-item", openAtLogin) as Promise<{
+      openAtLogin: boolean;
+      supported: boolean;
+    }>,
   winMinimize: (): Promise<void> => ipcRenderer.invoke("desktop:win-minimize") as Promise<void>,
   winMaximize: (): Promise<boolean> =>
     ipcRenderer.invoke("desktop:win-maximize") as Promise<boolean>,

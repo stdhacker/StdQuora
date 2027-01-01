@@ -51,6 +51,7 @@ import {
   type ProjectTimelineEvent,
   type ProjectTimelineEventType,
   type ProjectWorkspace,
+  type PromptTemplate,
   type ProviderConnection,
   type ProviderReportedQuota,
   type UsageEvent,
@@ -85,6 +86,109 @@ export interface WorkspaceStoreOptions {
   vault?: CredentialVault;
   workspaceStore?: PersistedWorkspaceStore;
   geminiAdapter?: GeminiAdapter;
+}
+
+export interface BenchmarkRunResult {
+  modelId: string;
+  modelDisplayName: string;
+  providerId: string;
+  providerModelId: string;
+  connectionLabel: string | null;
+  status: "success" | "error";
+  ttftMs: number | null;
+  totalMs: number;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+  outputPreview: string;
+  errorMessage?: string;
+}
+
+export interface BenchmarkSession {
+  id: string;
+  createdAt: string;
+  prompt: string;
+  results: BenchmarkRunResult[];
+}
+
+export interface CouncilSynthesisState {
+  status: "streaming" | "done" | "error";
+  evaluatorModelId: string;
+  evaluatorModelName: string;
+  connectionLabel: string;
+  text: string;
+  tokens: number;
+  error?: string;
+}
+
+export interface DebateTurn {
+  round: number;
+  speakerIndex: number;
+  modelId: string;
+  modelName: string;
+  providerId: string;
+  connectionLabel: string;
+  text: string;
+  status: "streaming" | "done" | "error";
+  tokens: number;
+  error?: string;
+}
+
+export interface DebateState {
+  topic: string;
+  conversationId: string;
+  maxRounds: number;
+  currentRound: number;
+  status: "running" | "done" | "stopped" | "error";
+  turns: DebateTurn[];
+}
+
+const PROMPTS_STORAGE_KEY = "stdquora.prompts.v1";
+
+function createStarterPromptTemplates(): PromptTemplate[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: "prompt-code-review",
+      title: "Code Review Checklist",
+      description: "Focused audit for correctness, edge cases, and maintainability.",
+      tags: ["code", "review"],
+      content:
+        "Review the following {{language}} code focusing on {{focus}}:\n\n```{{language}}\n{{code}}\n```\n\nList concrete bugs, edge cases, and minimal targeted fixes.",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "prompt-spec-brief",
+      title: "Technical Spec Brief",
+      description: "Turn a feature idea into architecture, risks, and verification steps.",
+      tags: ["planning", "architecture"],
+      content:
+        "Design a concise implementation plan for {{feature}}.\nConstraints: {{constraints}}\n\nInclude data model, failure modes, and verification checks.",
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+function loadInitialPromptTemplates(): PromptTemplate[] {
+  try {
+    const raw = localStorage.getItem(PROMPTS_STORAGE_KEY);
+    if (raw === null) return createStarterPromptTemplates();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PromptTemplate[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function computeDeterministicHash(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
 export interface BackupPreviewSummary {
@@ -293,6 +397,7 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
   const [usageEvents, setUsageEvents] = useState<UsageEvent[]>([]);
   const [localLimits, setLocalLimits] = useState<LocalAllowanceLimit[]>([]);
   const [documents, setDocuments] = useState<MockDocumentItem[]>([]);
+  const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
   const [arenaModeEnabled, setArenaModeEnabled] = useState(false);
   const [arenaSelectedModelIds, setArenaSelectedModelIds] = useState<string[]>(() =>
     MOCK_MODELS.filter((m) => !m.imageGeneration)
@@ -313,6 +418,21 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
       tokens?: number;
     }>;
   } | null>(null);
+  const [councilSynthesis, setCouncilSynthesis] = useState<CouncilSynthesisState | null>(null);
+  const [debateState, setDebateState] = useState<DebateState | null>(null);
+  const debateAbortRef = useRef<AbortController | null>(null);
+  const [promptLibrary, setPromptLibrary] = useState<PromptTemplate[]>(loadInitialPromptTemplates);
+  const [benchmarkRunning, setBenchmarkRunning] = useState(false);
+  const [benchmarkSessions, setBenchmarkSessions] = useState<BenchmarkSession[]>(() => {
+    try {
+      const raw = localStorage.getItem("stdquora.benchmarks.v1");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as BenchmarkSession[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [memoryData, setMemoryData] = useState<MemoryWorkspaceData>({
     projects: [],
     memories: [],
@@ -818,6 +938,7 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
                   attachmentId: `gen-${Date.now()}`,
                   mimeType: res.mimeType,
                   dataRef: `data:${res.mimeType};base64,${res.base64Data}`,
+                  generated: true,
                 },
               ];
               if (res.caption) {
@@ -1037,6 +1158,8 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
           signal: controller.signal,
           onConnectionHealthChange: (connId, status, errorMessage) => {
             const now = new Date().toISOString();
+            const failedLabel =
+              connectionsRef.current.find((c) => c.id === connId)?.label ?? activeConnection.label;
             applyConnectionTelemetryUpdate(connId, {
               status,
               lastErrorCategory: errorMessage || null,
@@ -1046,14 +1169,14 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
                 : { lastFailedRequestAt: now }),
             });
             if (status === "quota-exhausted" && settings.notifyOnQuotaExhaustion !== false) {
-              notify(`Quota exhausted on ${activeConnection.label}`);
+              notify(`Quota exhausted on ${failedLabel}`);
             } else if (
               (status === "invalid-key" ||
                 status === "auth-failed" ||
                 status === "network-error") &&
               settings.notifyOnConnectionFailure !== false
             ) {
-              notify(`${activeConnection.label}: ${errorMessage || status}`);
+              notify(`${failedLabel}: ${errorMessage || status}`);
             }
           },
         })) {
@@ -1091,13 +1214,25 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
             );
           } else if (evt.type === "text-delta") {
             accumulated += evt.textDelta;
-            const currentText = accumulated;
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, parts: [{ type: "text", text: currentText }] } : m,
-              ),
-            );
+            if (settings.streamResponses !== false) {
+              const currentText = accumulated;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId ? { ...m, parts: [{ type: "text", text: currentText }] } : m,
+                ),
+              );
+            }
           } else if (evt.type === "done") {
+            if (settings.streamResponses === false && accumulated) {
+              const completedText = accumulated;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? { ...m, parts: [{ type: "text", text: completedText }] }
+                    : m,
+                ),
+              );
+            }
             finalUsage = {
               promptTokens: evt.promptTokens,
               completionTokens: evt.completionTokens,
@@ -1108,15 +1243,14 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
               category: evt.errorCategory,
               message: evt.errorMessage,
             };
-            if (!accumulated) {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantId
-                    ? { ...m, parts: [{ type: "text", text: `Error: ${streamError!.message}` }] }
-                    : m,
-                ),
-              );
-            }
+            const fallbackOrPartial = accumulated || `Error: ${streamError!.message}`;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, parts: [{ type: "text", text: fallbackOrPartial }] }
+                  : m,
+              ),
+            );
           }
         }
       } finally {
@@ -1142,6 +1276,24 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
               lastQuotaRefreshAt: snap.lastUpdated,
               providerReportedQuota: quota,
             });
+            const thresholdPct = settings.lowQuotaWarningPct ?? 15;
+            const limitRow = localLimits.find((l) => l.connectionId === activeConnection.id);
+            const totalLimit =
+              typeof snap.remainingRequests === "number"
+                ? (limitRow?.dailyRequestLimit ?? null)
+                : (limitRow?.dailyTokenLimit ?? null);
+            const remVal = quota.remaining;
+            if (
+              settings.notifyOnQuotaExhaustion !== false &&
+              typeof remVal === "number" &&
+              typeof totalLimit === "number" &&
+              totalLimit > 0
+            ) {
+              const pct = Math.round((remVal / totalLimit) * 100);
+              if (pct <= thresholdPct) {
+                notify(`Low quota warning (${pct}% left) on ${activeConnection.label}`);
+              }
+            }
           }
         }
       }
@@ -1293,6 +1445,7 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
       };
       setConversations((prev) => [newConv, ...prev]);
       setActiveConversationId(newConv.id);
+      setPendingProjectId(null);
       setActiveSection("chat");
       void persistedStore.saveConversation(newConv);
     },
@@ -1336,10 +1489,13 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
   );
 
   const switchModelMidChat = useCallback(
-    (modelId: string) => {
+    (modelId: string, pinManual = false) => {
       const target = models.find((m) => m.id === modelId);
       if (!target) return;
       setPreferredModelId(target.id);
+      if (pinManual) {
+        setDefaultMode("manual");
+      }
 
       if (!activeConversation) return;
 
@@ -1357,6 +1513,7 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
 
       const updated: Conversation = {
         ...activeConversation,
+        ...(pinManual ? { mode: "manual" } : {}),
         selectedProviderId: target.providerId,
         selectedModelId: target.id,
         updatedAt: new Date().toISOString(),
@@ -1364,7 +1521,7 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
       setConversations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       void persistedStore.saveConversation(updated);
     },
-    [activeConversation, activeMessages, models, persistedStore],
+    [activeConversation, activeMessages, models, persistedStore, setDefaultMode],
   );
 
   const sendMockMessage = useCallback(
@@ -1397,9 +1554,11 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
           selectedModelId: selectedModel.id,
           pinned: false,
           retentionDays: profile?.defaultRetentionDays ?? 3,
+          ...(pendingProjectId ? { projectId: pendingProjectId } : {}),
         };
         setConversations((prev) => [targetConv!, ...prev]);
         setActiveConversationId(targetConv.id);
+        setPendingProjectId(null);
         void persistedStore.saveConversation(targetConv);
         existingConvMessages = [];
       }
@@ -2611,6 +2770,33 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
     return bridge.getDiagnostics();
   }, []);
 
+  const getLoginItemSettings = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.getLoginItemSettings) {
+      return { openAtLogin: false, supported: false };
+    }
+    return bridge.getLoginItemSettings();
+  }, []);
+
+  const setLoginItemSettings = useCallback(
+    async (openAtLogin: boolean) => {
+      const bridge = getDesktopBridge();
+      if (!bridge?.setLoginItemSettings) {
+        return { openAtLogin: false, supported: false };
+      }
+      const res = await bridge.setLoginItemSettings(openAtLogin);
+      if (res.supported) {
+        notify(
+          res.openAtLogin
+            ? "Enabled launch on Windows startup"
+            : "Disabled launch on Windows startup",
+        );
+      }
+      return res;
+    },
+    [notify],
+  );
+
   // --- Provider-Independent Memory & Project Workspace Actions ---
   const createProject = useCallback(
     (input: {
@@ -2693,7 +2879,11 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
   );
 
   const setConversationProject = useCallback(
-    (conversationId: string, projectId: string | null) => {
+    (conversationId: string | null, projectId: string | null) => {
+      if (!conversationId) {
+        setPendingProjectId(projectId);
+        return;
+      }
       setConversations((prev) =>
         prev.map((c) => {
           if (c.id !== conversationId) return c;
@@ -2726,6 +2916,72 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
       }));
     },
     [activeConversation?.id, persistMemoryData],
+  );
+
+  const indexProjectFile = useCallback(
+    (
+      projectId: string,
+      input: { fileName: string; mimeType: string; sizeBytes: number; extractedText: string },
+    ): ProjectFileReference | null => {
+      const cleanName = input.fileName.trim();
+      const sanitizedText = sanitizeMemoryText(input.extractedText).trim();
+      if (!cleanName || !sanitizedText) {
+        notify("Could not index file: empty or invalid content.");
+        return null;
+      }
+      if (containsSecretOrCredential(sanitizedText)) {
+        notify("Refused to index file containing API keys or credentials.");
+        return null;
+      }
+      const now = new Date().toISOString();
+      const excerpt = sanitizedText.slice(0, 2000);
+      const summaryLine = sanitizedText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(" ")
+        .slice(0, 220);
+      const contentHash = computeDeterministicHash(sanitizedText);
+
+      const existing = memoryDataRef.current.fileReferences.find(
+        (f) => f.projectId === projectId && f.fileName === cleanName,
+      );
+      const refItem: ProjectFileReference = {
+        id: existing?.id ?? `pfile-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        projectId,
+        conversationId: activeConversation?.id ?? null,
+        fileName: cleanName,
+        filePath: null,
+        mimeType: input.mimeType || "text/plain",
+        sizeBytes: Math.max(0, input.sizeBytes),
+        contentHash,
+        summary: summaryLine || cleanName,
+        excerpt,
+        indexedAt: now,
+      };
+
+      persistMemoryData((prev) => ({
+        ...prev,
+        fileReferences: existing
+          ? prev.fileReferences.map((f) => (f.id === existing.id ? refItem : f))
+          : [refItem, ...prev.fileReferences],
+      }));
+      notify(`Indexed "${cleanName}" into project knowledge`);
+      return refItem;
+    },
+    [activeConversation?.id, notify, persistMemoryData],
+  );
+
+  const removeProjectFileReference = useCallback(
+    (fileRefId: string) => {
+      persistMemoryData((prev) => ({
+        ...prev,
+        fileReferences: prev.fileReferences.filter((f) => f.id !== fileRefId),
+      }));
+      notify("Removed indexed file from project");
+    },
+    [notify, persistMemoryData],
   );
 
   const addManualMemory = useCallback(
@@ -2968,6 +3224,109 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
     [notify, settings.activePersonaId, settings.customPersonas, updateSettings],
   );
 
+  const updateCustomPersona = useCallback(
+    (id: string, input: { name: string; description: string; systemPrompt: string }): boolean => {
+      const name = input.name.trim();
+      const systemPrompt = input.systemPrompt.trim();
+      if (!name || !systemPrompt) return false;
+      const existing = settings.customPersonas ?? [];
+      if (!existing.some((p) => p.id === id)) return false;
+      updateSettings({
+        customPersonas: existing.map((p) =>
+          p.id === id ? { ...p, name, description: input.description.trim(), systemPrompt } : p,
+        ),
+      });
+      notify(`Updated persona "${name}"`);
+      return true;
+    },
+    [notify, settings.customPersonas, updateSettings],
+  );
+
+  const duplicatePersona = useCallback(
+    (id: string) => {
+      const src = allPersonas.find((p) => p.id === id);
+      if (!src) return null;
+      const copyName = `${src.name} (Copy)`;
+      const created = {
+        id: `persona-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: copyName,
+        description: src.description,
+        systemPrompt: src.systemPrompt || "Respond accurately and concisely.",
+      };
+      updateSettings({ customPersonas: [...(settings.customPersonas ?? []), created] });
+      notify(`Duplicated persona "${src.name}"`);
+      return created;
+    },
+    [allPersonas, notify, settings.customPersonas, updateSettings],
+  );
+
+  const persistPromptLibrary = useCallback((next: PromptTemplate[]) => {
+    setPromptLibrary(next);
+    try {
+      localStorage.setItem(PROMPTS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore localStorage quota errors
+    }
+  }, []);
+
+  const addPromptTemplate = useCallback(
+    (input: { title: string; description?: string; tags?: string[]; content: string }) => {
+      const title = input.title.trim();
+      const content = input.content.trim();
+      if (!title || !content) return null;
+      const now = new Date().toISOString();
+      const item: PromptTemplate = {
+        id: `prompt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        title,
+        description: (input.description ?? "").trim(),
+        tags: (input.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+        content,
+        createdAt: now,
+        updatedAt: now,
+      };
+      persistPromptLibrary([item, ...promptLibrary]);
+      notify(`Saved prompt "${title}"`);
+      return item;
+    },
+    [notify, persistPromptLibrary, promptLibrary],
+  );
+
+  const updatePromptTemplate = useCallback(
+    (
+      id: string,
+      input: { title: string; description?: string; tags?: string[]; content: string },
+    ): boolean => {
+      const title = input.title.trim();
+      const content = input.content.trim();
+      if (!title || !content) return false;
+      const now = new Date().toISOString();
+      const next = promptLibrary.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              title,
+              description: (input.description ?? "").trim(),
+              tags: (input.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+              content,
+              updatedAt: now,
+            }
+          : p,
+      );
+      persistPromptLibrary(next);
+      notify(`Updated prompt "${title}"`);
+      return true;
+    },
+    [notify, persistPromptLibrary, promptLibrary],
+  );
+
+  const deletePromptTemplate = useCallback(
+    (id: string) => {
+      persistPromptLibrary(promptLibrary.filter((p) => p.id !== id));
+      notify("Deleted prompt template");
+    },
+    [notify, persistPromptLibrary, promptLibrary],
+  );
+
   const searchConversations = useCallback(
     (query: string): Array<{ conversation: Conversation; snippet?: string; score: number }> => {
       const q = query.trim().toLowerCase();
@@ -3044,9 +3403,11 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
           selectedModelId: selectedModel.id,
           pinned: false,
           retentionDays: profile?.defaultRetentionDays ?? 3,
+          ...(pendingProjectId ? { projectId: pendingProjectId } : {}),
         };
         setConversations((prev) => [targetConv!, ...prev]);
         setActiveConversationId(targetConv.id);
+        setPendingProjectId(null);
         void persistedStore.saveConversation(targetConv);
         existingConvMsgs = [];
       }
@@ -3237,7 +3598,589 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
 
   const dismissArenaComparison = useCallback(() => {
     setArenaComparison(null);
+    setCouncilSynthesis(null);
   }, []);
+
+  const runSinglePromptText = useCallback(
+    async (opts: {
+      promptText: string;
+      systemPrompt?: string;
+      modelId?: string;
+      signal?: AbortSignal;
+      onDelta?: (accumulatedText: string, connectionLabel: string) => void;
+    }): Promise<{
+      ok: boolean;
+      text: string;
+      tokens: number;
+      modelId: string;
+      modelName: string;
+      providerId: string;
+      connectionLabel: string;
+      error?: string;
+    }> => {
+      const targetModel =
+        (opts.modelId ? models.find((m) => m.id === opts.modelId) : null) ?? selectedModel;
+      const messagesPayload: NeutralMessage[] = [];
+      if (opts.systemPrompt?.trim()) {
+        messagesPayload.push({
+          id: `sys-${Date.now()}`,
+          conversationId: "aux-runner",
+          role: "system",
+          createdAt: new Date().toISOString(),
+          parts: [{ type: "text", text: opts.systemPrompt.trim() }],
+        });
+      }
+      messagesPayload.push({
+        id: `usr-${Date.now()}`,
+        conversationId: "aux-runner",
+        role: "user",
+        createdAt: new Date().toISOString(),
+        parts: [{ type: "text", text: opts.promptText }],
+      });
+
+      let acc = "";
+      let tokens = 0;
+      let connLabel = targetModel.providerId;
+      let chosenConnId = "unknown";
+      let errMessage: string | undefined;
+      const startMs = Date.now();
+
+      try {
+        for await (const evt of executeRoutedStream({
+          mode: "manual",
+          manualModelId: targetModel.id,
+          allowManualFallback: Boolean(settings.automaticFailover),
+          messages: messagesPayload,
+          models,
+          connections: connectionsRef.current,
+          adapters,
+          getSecret: (ref) => vault.getSecret(ref),
+          requestTimeoutMs: settings.requestTimeoutMs ?? 60000,
+          signal: opts.signal,
+        })) {
+          if (evt.type === "route-selected") {
+            connLabel = evt.candidate.connection.label;
+            chosenConnId = evt.candidate.connection.id;
+          } else if (evt.type === "text-delta") {
+            acc += evt.textDelta;
+            opts.onDelta?.(acc, connLabel);
+          } else if (evt.type === "done") {
+            tokens = evt.totalTokens ?? 0;
+          } else if (evt.type === "error") {
+            errMessage = evt.errorMessage;
+          }
+        }
+      } catch (err) {
+        errMessage = err instanceof Error ? err.message : "Model execution failed";
+      }
+
+      if (settings.trackRequests !== false && chosenConnId !== "unknown") {
+        const evt: UsageEvent = {
+          id: `evt-aux-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: new Date().toISOString(),
+          connectionId: chosenConnId,
+          providerId: targetModel.providerId,
+          modelId: targetModel.id,
+          promptTokens: null,
+          completionTokens: null,
+          totalTokens: settings.trackTokens === false ? 0 : tokens,
+          tokenSource: tokens > 0 ? "provider-reported" : "estimated",
+          requestCount: 1,
+          latencyMs: Math.max(0, Date.now() - startMs),
+          status: errMessage ? "error" : "success",
+          errorMessage: errMessage ?? null,
+        };
+        setUsageEvents((prev) => {
+          const next = [evt, ...prev];
+          void persistedStore.recordUsageEvent(evt);
+          return next;
+        });
+      }
+
+      return {
+        ok: !errMessage,
+        text: acc.trim(),
+        tokens,
+        modelId: targetModel.id,
+        modelName: targetModel.displayName,
+        providerId: targetModel.providerId,
+        connectionLabel: connLabel,
+        ...(errMessage ? { error: errMessage } : {}),
+      };
+    },
+    [
+      adapters,
+      models,
+      persistedStore,
+      selectedModel,
+      settings.automaticFailover,
+      settings.requestTimeoutMs,
+      settings.trackRequests,
+      settings.trackTokens,
+      vault,
+    ],
+  );
+
+  const runCouncilSynthesis = useCallback(
+    async (evaluatorModelId?: string) => {
+      if (!arenaComparison) return;
+      const completed = arenaComparison.results.filter(
+        (r) => r.status === "done" && r.text.trim().length > 0,
+      );
+      if (completed.length < 2) {
+        notify("Need at least 2 completed model answers to synthesize an AI Council verdict.");
+        return;
+      }
+      const evaluator =
+        (evaluatorModelId ? models.find((m) => m.id === evaluatorModelId) : null) ?? selectedModel;
+
+      setCouncilSynthesis({
+        status: "streaming",
+        evaluatorModelId: evaluator.id,
+        evaluatorModelName: evaluator.displayName,
+        connectionLabel: evaluator.providerId,
+        text: "",
+        tokens: 0,
+      });
+
+      const candidatesBlock = completed
+        .map((c, idx) => `### Candidate ${idx + 1}: ${c.modelName} (${c.providerId})\n${c.text}`)
+        .join("\n\n---\n\n");
+
+      const synthPrompt = `You are the Evaluator in an AI Council reviewing multiple model responses to the user prompt below.\n\nUser Prompt:\n${arenaComparison.prompt}\n\n${candidatesBlock}\n\nProvide a structured synthesis with:\n1. **Consensus** — points where the models agree.\n2. **Key Differences & Tradeoffs** — meaningful disagreements or omissions, citing models by name.\n3. **Recommended Final Answer** — a clear, unified response combining the strongest insights.`;
+
+      const res = await runSinglePromptText({
+        promptText: synthPrompt,
+        modelId: evaluator.id,
+        onDelta: (acc, connLabel) => {
+          setCouncilSynthesis((prev) =>
+            prev ? { ...prev, text: acc, connectionLabel: connLabel } : null,
+          );
+        },
+      });
+
+      setCouncilSynthesis({
+        status: res.ok ? "done" : "error",
+        evaluatorModelId: res.modelId,
+        evaluatorModelName: res.modelName,
+        connectionLabel: res.connectionLabel,
+        text: res.text || "(No synthesis output)",
+        tokens: res.tokens,
+        error: res.error,
+      });
+    },
+    [arenaComparison, models, notify, runSinglePromptText, selectedModel],
+  );
+
+  const acceptCouncilSynthesis = useCallback(() => {
+    if (!arenaComparison || !councilSynthesis?.text.trim()) return;
+    const evaluator = models.find((m) => m.id === councilSynthesis.evaluatorModelId);
+    const msg: NeutralMessage = {
+      id: `msg-${Date.now()}`,
+      conversationId: arenaComparison.conversationId,
+      role: "assistant",
+      providerId: evaluator?.providerId ?? selectedModel.providerId,
+      modelId: councilSynthesis.evaluatorModelId,
+      connectionLabel: councilSynthesis.connectionLabel,
+      parts: [{ type: "text", text: councilSynthesis.text }],
+      createdAt: new Date().toISOString(),
+      routingReason: `AI Council synthesis (${arenaComparison.results.length} models evaluated)`,
+    };
+    setMessages((prev) => [...prev, msg]);
+    void persistedStore.saveMessage(msg);
+    setArenaComparison(null);
+    setCouncilSynthesis(null);
+    notify("Saved AI Council synthesis to conversation");
+  }, [arenaComparison, councilSynthesis, models, notify, persistedStore, selectedModel.providerId]);
+
+  const dismissCouncilSynthesis = useCallback(() => {
+    setCouncilSynthesis(null);
+  }, []);
+
+  const stopAiDebate = useCallback(() => {
+    debateAbortRef.current?.abort();
+    debateAbortRef.current = null;
+    setDebateState((prev) => (prev ? { ...prev, status: "stopped" } : null));
+  }, []);
+
+  const dismissDebate = useCallback(() => {
+    debateAbortRef.current?.abort();
+    debateAbortRef.current = null;
+    setDebateState(null);
+  }, []);
+
+  const runAiDebate = useCallback(
+    async (opts: { topic: string; modelIds: string[]; maxRounds: number }) => {
+      const topic = opts.topic.trim();
+      const chosen = opts.modelIds
+        .map((id) => models.find((m) => m.id === id))
+        .filter((m): m is ModelInfo => Boolean(m && !m.imageGeneration))
+        .slice(0, 2);
+      if (!topic || chosen.length < 2) {
+        notify("Select 2 models and enter a topic to start an AI Debate.");
+        return;
+      }
+      const rounds = Math.min(3, Math.max(2, Math.round(opts.maxRounds || 2)));
+
+      debateAbortRef.current?.abort();
+      const controller = new AbortController();
+      debateAbortRef.current = controller;
+
+      let convId = activeConversation?.id;
+      if (!convId) {
+        const now = new Date().toISOString();
+        const newConv: Conversation = {
+          id: `conv-${Date.now()}`,
+          title: `Debate: ${topic.slice(0, 40)}`,
+          createdAt: now,
+          updatedAt: now,
+          mode: settings.defaultMode,
+          selectedProviderId: selectedModel.providerId,
+          selectedModelId: selectedModel.id,
+          pinned: false,
+          retentionDays: profile?.defaultRetentionDays ?? 3,
+          ...(pendingProjectId ? { projectId: pendingProjectId } : {}),
+        };
+        setConversations((prev) => [newConv, ...prev]);
+        setActiveConversationId(newConv.id);
+        setPendingProjectId(null);
+        void persistedStore.saveConversation(newConv);
+        convId = newConv.id;
+      }
+
+      const initialUserMsg: NeutralMessage = {
+        id: `msg-${Date.now()}-debate-topic`,
+        conversationId: convId,
+        role: "user",
+        parts: [{ type: "text", text: `[Debate Topic] ${topic}` }],
+        createdAt: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, initialUserMsg]);
+      void persistedStore.saveMessage(initialUserMsg);
+
+      setDebateState({
+        topic,
+        conversationId: convId,
+        maxRounds: rounds,
+        currentRound: 1,
+        status: "running",
+        turns: [],
+      });
+
+      let transcriptSoFar = "";
+      for (let round = 1; round <= rounds; round += 1) {
+        if (controller.signal.aborted) break;
+        setDebateState((prev) => (prev ? { ...prev, currentRound: round } : null));
+
+        for (let speakerIdx = 0; speakerIdx < chosen.length; speakerIdx += 1) {
+          if (controller.signal.aborted) break;
+          const model = chosen[speakerIdx]!;
+          const turnIdx = (round - 1) * chosen.length + speakerIdx;
+
+          const newTurn: DebateTurn = {
+            round,
+            speakerIndex: speakerIdx,
+            modelId: model.id,
+            modelName: model.displayName,
+            providerId: model.providerId,
+            connectionLabel: model.providerId,
+            text: "",
+            status: "streaming",
+            tokens: 0,
+          };
+
+          setDebateState((prev) => (prev ? { ...prev, turns: [...prev.turns, newTurn] } : null));
+
+          const roleInstruction =
+            round === 1 && speakerIdx === 0
+              ? `Present a clear opening argument and practical analysis on: "${topic}". Be concise and specific.`
+              : `Debate Round ${round}/${rounds} on "${topic}". Prior discussion:\n${transcriptSoFar}\n\nRespond directly to the strongest points and flaws above from your perspective.`;
+
+          const res = await runSinglePromptText({
+            promptText: roleInstruction,
+            modelId: model.id,
+            signal: controller.signal,
+            onDelta: (acc, connLabel) => {
+              setDebateState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      turns: prev.turns.map((t, idx) =>
+                        idx === turnIdx ? { ...t, text: acc, connectionLabel: connLabel } : t,
+                      ),
+                    }
+                  : null,
+              );
+            },
+          });
+
+          setDebateState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  turns: prev.turns.map((t, idx) =>
+                    idx === turnIdx
+                      ? {
+                          ...t,
+                          text: res.text || t.text,
+                          connectionLabel: res.connectionLabel,
+                          tokens: res.tokens,
+                          status: res.ok ? "done" : "error",
+                          error: res.error,
+                        }
+                      : t,
+                  ),
+                }
+              : null,
+          );
+
+          if (!res.ok) {
+            if (!controller.signal.aborted) {
+              setDebateState((prev) => (prev ? { ...prev, status: "error" } : null));
+            }
+            debateAbortRef.current = null;
+            return;
+          }
+          transcriptSoFar += `\n\n[Round ${round} - ${model.displayName}]: ${res.text}`;
+        }
+      }
+
+      if (!controller.signal.aborted) {
+        setDebateState((prev) => (prev ? { ...prev, status: "done" } : null));
+      }
+      debateAbortRef.current = null;
+    },
+    [
+      activeConversation?.id,
+      models,
+      notify,
+      persistedStore,
+      profile?.defaultRetentionDays,
+      runSinglePromptText,
+      selectedModel.id,
+      selectedModel.providerId,
+      settings.defaultMode,
+    ],
+  );
+
+  const acceptDebateSummary = useCallback(() => {
+    if (!debateState || debateState.turns.length === 0) return;
+    const body = debateState.turns
+      .map(
+        (t) =>
+          `### Round ${t.round} · ${t.modelName}\n${t.text || (t.error ? `Error: ${t.error}` : "")}`,
+      )
+      .join("\n\n---\n\n");
+    const msg: NeutralMessage = {
+      id: `msg-${Date.now()}`,
+      conversationId: debateState.conversationId,
+      role: "assistant",
+      providerId: debateState.turns[0]?.providerId ?? selectedModel.providerId,
+      modelId: debateState.turns[0]?.modelId ?? selectedModel.id,
+      connectionLabel: "AI Debate",
+      parts: [{ type: "text", text: `## Debate: ${debateState.topic}\n\n${body}` }],
+      createdAt: new Date().toISOString(),
+      routingReason: `Bounded ${debateState.maxRounds}-round debate (${debateState.turns.length} turns)`,
+    };
+    setMessages((prev) => [...prev, msg]);
+    void persistedStore.saveMessage(msg);
+    setDebateState(null);
+    notify("Saved AI Debate transcript to conversation");
+  }, [debateState, notify, persistedStore, selectedModel.id, selectedModel.providerId]);
+
+  const runModelBenchmark = useCallback(
+    async (promptText: string, modelIds: string[]) => {
+      const trimmed = promptText.trim();
+      if (!trimmed || modelIds.length === 0) return;
+      setBenchmarkRunning(true);
+
+      const sessionId = `bench-${Date.now()}`;
+      const createdAt = new Date().toISOString();
+      const results: BenchmarkRunResult[] = [];
+
+      try {
+        for (const modelId of modelIds.slice(0, 6)) {
+          const model = models.find((m) => m.id === modelId);
+          if (!model) continue;
+
+          const adapter = adapters.get(model.providerId);
+          const conn = selectEligibleConnections(connectionsRef.current, model.providerId)[0];
+          const providerMeta = getProviderMetadata(model.providerId);
+          const requiresKey = providerMeta?.requiresKey ?? true;
+
+          if (!adapter || !conn) {
+            results.push({
+              modelId: model.id,
+              modelDisplayName: model.displayName,
+              providerId: model.providerId,
+              providerModelId: model.providerModelId,
+              connectionLabel: conn?.label ?? null,
+              status: "error",
+              ttftMs: null,
+              totalMs: 0,
+              promptTokens: null,
+              completionTokens: null,
+              totalTokens: null,
+              outputPreview: "",
+              errorMessage: !adapter
+                ? `No adapter registered for ${model.providerId}.`
+                : `No healthy enabled connection for ${model.providerId}.`,
+            });
+            continue;
+          }
+
+          const secret = await vault.getSecret(conn.secureCredentialReference);
+          if (secret === null || (requiresKey && !secret.trim())) {
+            results.push({
+              modelId: model.id,
+              modelDisplayName: model.displayName,
+              providerId: model.providerId,
+              providerModelId: model.providerModelId,
+              connectionLabel: conn.label,
+              status: "error",
+              ttftMs: null,
+              totalMs: 0,
+              promptTokens: null,
+              completionTokens: null,
+              totalTokens: null,
+              outputPreview: "",
+              errorMessage: `Missing stored credential for ${conn.label}.`,
+            });
+            continue;
+          }
+
+          const startMs = performance.now();
+          let ttftMs: number | null = null;
+          let accText = "";
+          let promptTokens: number | null = null;
+          let completionTokens: number | null = null;
+          let totalTokens: number | null = null;
+          let errMsg: string | undefined;
+
+          try {
+            const msg: NeutralMessage = {
+              id: `bench-msg-${Date.now()}`,
+              conversationId: sessionId,
+              role: "user",
+              createdAt: new Date().toISOString(),
+              parts: [{ type: "text", text: trimmed }],
+            };
+
+            for await (const chunk of adapter.generate(
+              {
+                modelId: model.providerModelId,
+                messages: [msg],
+                customBaseUrl: conn.customBaseUrl,
+              },
+              secret,
+            )) {
+              if (chunk.type === "text-delta" && chunk.textDelta) {
+                if (ttftMs === null) {
+                  ttftMs = Math.round(performance.now() - startMs);
+                }
+                accText += chunk.textDelta;
+              } else if (chunk.type === "done") {
+                promptTokens = typeof chunk.promptTokens === "number" ? chunk.promptTokens : null;
+                completionTokens =
+                  typeof chunk.completionTokens === "number" ? chunk.completionTokens : null;
+                totalTokens = typeof chunk.totalTokens === "number" ? chunk.totalTokens : null;
+              } else if (chunk.type === "error") {
+                errMsg = chunk.errorMessage ?? "Provider returned an error.";
+              }
+            }
+
+            const totalMs = Math.round(performance.now() - startMs);
+            const ok = !errMsg && accText.trim().length > 0;
+
+            if (settings.trackRequests !== false) {
+              const evt: UsageEvent = {
+                id: `evt-bench-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                timestamp: new Date().toISOString(),
+                connectionId: conn.id,
+                providerId: model.providerId,
+                modelId: model.id,
+                promptTokens: settings.trackTokens === false ? 0 : promptTokens,
+                completionTokens: settings.trackTokens === false ? 0 : completionTokens,
+                totalTokens: settings.trackTokens === false ? 0 : totalTokens,
+                tokenSource: totalTokens !== null ? "provider-reported" : "estimated",
+                requestCount: 1,
+                latencyMs: totalMs,
+                status: ok ? "success" : "error",
+                errorMessage: errMsg ?? null,
+              };
+              setUsageEvents((prev) => {
+                const next = [evt, ...prev];
+                void persistedStore.recordUsageEvent(evt);
+                return next;
+              });
+            }
+
+            results.push({
+              modelId: model.id,
+              modelDisplayName: model.displayName,
+              providerId: model.providerId,
+              providerModelId: model.providerModelId,
+              connectionLabel: conn.label,
+              status: ok ? "success" : "error",
+              ttftMs,
+              totalMs,
+              promptTokens,
+              completionTokens,
+              totalTokens,
+              outputPreview: accText.trim(),
+              ...(errMsg ? { errorMessage: errMsg } : {}),
+            });
+          } catch (err) {
+            results.push({
+              modelId: model.id,
+              modelDisplayName: model.displayName,
+              providerId: model.providerId,
+              providerModelId: model.providerModelId,
+              connectionLabel: conn.label,
+              status: "error",
+              ttftMs,
+              totalMs: Math.round(performance.now() - startMs),
+              promptTokens: null,
+              completionTokens: null,
+              totalTokens: null,
+              outputPreview: accText.trim(),
+              errorMessage: err instanceof Error ? err.message : "Benchmark call failed.",
+            });
+          }
+        }
+
+        const nextSession: BenchmarkSession = {
+          id: sessionId,
+          createdAt,
+          prompt: trimmed,
+          results,
+        };
+        setBenchmarkSessions((prev) => {
+          const next = [nextSession, ...prev].slice(0, 30);
+          try {
+            localStorage.setItem("stdquora.benchmarks.v1", JSON.stringify(next));
+          } catch {
+            // Ignore localStorage quota failure
+          }
+          return next;
+        });
+        notify(`Benchmark finished (${results.length} models tested).`);
+      } finally {
+        setBenchmarkRunning(false);
+      }
+    },
+    [adapters, models, notify, persistedStore, settings.trackRequests, settings.trackTokens, vault],
+  );
+
+  const clearBenchmarkHistory = useCallback(() => {
+    setBenchmarkSessions([]);
+    try {
+      localStorage.removeItem("stdquora.benchmarks.v1");
+    } catch {
+      // Ignore storage error
+    }
+    notify("Cleared Performance Lab history");
+  }, [notify]);
 
   const previewOutgoingContext = useCallback(
     (
@@ -3288,6 +4231,17 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
     if (!persistedStore.getSqliteDiagnostics) return null;
     return persistedStore.getSqliteDiagnostics();
   }, [persistedStore]);
+
+  useEffect(() => {
+    if (!settings.autoRefreshUsage) return;
+    const intervalMs = Math.max(60, settings.usageRefreshIntervalSec ?? 300) * 1000;
+    const id = setInterval(() => {
+      if (connectionsRef.current.some((c) => c.enabled)) {
+        void refreshConnectionsHealth();
+      }
+    }, intervalMs);
+    return () => clearInterval(id);
+  }, [refreshConnectionsHealth, settings.autoRefreshUsage, settings.usageRefreshIntervalSec]);
 
   const needsNameOnboarding = profileLoaded && !profile?.displayName;
 
@@ -3376,12 +4330,18 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
     installUpdate,
     openLogs,
     getDiagnostics,
+    getLoginItemSettings,
+    setLoginItemSettings,
     memoryData,
     createProject,
     updateProject,
     deleteProject,
+    pendingProjectId,
+    setPendingProjectId,
     setConversationProject,
     addProjectTimelineEvent,
+    indexProjectFile,
+    removeProjectFileReference,
     addManualMemory,
     updateMemoryRecord,
     toggleMemoryStatus,
@@ -3396,7 +4356,13 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
     activePersona,
     setConversationPersona,
     addCustomPersona,
+    updateCustomPersona,
+    duplicatePersona,
     deleteCustomPersona,
+    promptLibrary,
+    addPromptTemplate,
+    updatePromptTemplate,
+    deletePromptTemplate,
     searchConversations,
     arenaModeEnabled,
     setArenaModeEnabled,
@@ -3406,6 +4372,20 @@ export function useWorkspaceStore(options?: WorkspaceStoreOptions) {
     runArenaComparison,
     acceptArenaResult,
     dismissArenaComparison,
+    councilSynthesis,
+    runCouncilSynthesis,
+    acceptCouncilSynthesis,
+    dismissCouncilSynthesis,
+    debateState,
+    runAiDebate,
+    stopAiDebate,
+    acceptDebateSummary,
+    dismissDebate,
+    runSinglePromptText,
+    benchmarkRunning,
+    benchmarkSessions,
+    runModelBenchmark,
+    clearBenchmarkHistory,
     hasDesktopWindowControls: Boolean(getDesktopBridge()?.winClose),
     winMinimize: () => void getDesktopBridge()?.winMinimize?.(),
     winMaximize: () => getDesktopBridge()?.winMaximize?.() ?? Promise.resolve(false),

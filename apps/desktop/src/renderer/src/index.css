@@ -4,6 +4,12 @@
 
 @layer base {
   :root {
+    --sq-bg: #f8fafc;
+    --sq-surface: #ffffff;
+    --sq-surface-muted: #f1f5f9;
+    --sq-border: rgba(148, 163, 184, 0.25);
+    --sq-accent: #10b981;
+    --sq-focus: rgba(6, 182, 212, 0.45);
     font-family:
       "Inter",
       "Geist",
@@ -16,6 +22,45 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
+  }
+
+  :root[data-accent="cyan"] {
+    --sq-accent: #06b6d4;
+    --sq-focus: rgba(6, 182, 212, 0.5);
+  }
+
+  :root[data-accent="blue"] {
+    --sq-accent: #3b82f6;
+    --sq-focus: rgba(59, 130, 246, 0.5);
+  }
+
+  :root[data-accent="violet"] {
+    --sq-accent: #8b5cf6;
+    --sq-focus: rgba(139, 92, 246, 0.5);
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .dark {
+    --sq-bg: #0b0f17;
+    --sq-surface: #101622;
+    --sq-surface-muted: #0d121d;
+    --sq-border: rgba(51, 65, 85, 0.55);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--sq-focus);
+    outline-offset: 1px;
   }
 
   code,

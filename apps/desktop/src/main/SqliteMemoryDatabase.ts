@@ -238,6 +238,13 @@ const SCHEMA_MIGRATIONS: Array<{ version: number; name: string; sql: string }> =
       CREATE INDEX IF NOT EXISTS idx_rlog_conv ON context_retrieval_logs(conversation_id, created_at);
     `,
   },
+  {
+    version: 2,
+    name: "add_conversation_persona_column",
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_convs_updated ON conversations(updated_at DESC);
+    `,
+  },
 ];
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
@@ -367,6 +374,14 @@ export class SqliteMemoryDatabase {
     for (const mig of SCHEMA_MIGRATIONS) {
       if (applied.has(mig.version)) continue;
       this.runTransaction(() => {
+        if (mig.version === 2) {
+          const cols = this.db.prepare("PRAGMA table_info(conversations)").all() as Array<{
+            name: string;
+          }>;
+          if (!cols.some((c) => c.name === "persona_id")) {
+            this.db.exec("ALTER TABLE conversations ADD COLUMN persona_id TEXT;");
+          }
+        }
         this.db.exec(mig.sql);
         this.db
           .prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)")
@@ -485,6 +500,7 @@ export class SqliteMemoryDatabase {
     const conversations: Conversation[] = convRows.map((r) => ({
       id: String(r.id),
       projectId: r.project_id ? String(r.project_id) : null,
+      personaId: r.persona_id ? String(r.persona_id) : null,
       title: String(r.title),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
@@ -526,16 +542,35 @@ export class SqliteMemoryDatabase {
     messages: NeutralMessage[];
   }): void {
     this.runTransaction(() => {
-      this.db.exec("DELETE FROM messages; DELETE FROM conversations;");
-      const insConv = this.db.prepare(`
+      const existingConvs = (
+        this.db.prepare("SELECT id FROM conversations").all() as Array<{ id: string }>
+      ).map((r) => r.id);
+      const keepConvIds = new Set(payload.conversations.map((c) => c.id));
+      const delConvStmt = this.db.prepare("DELETE FROM conversations WHERE id = ?");
+      for (const oldId of existingConvs) {
+        if (!keepConvIds.has(oldId)) delConvStmt.run(oldId);
+      }
+
+      const upsertConv = this.db.prepare(`
         INSERT INTO conversations
-          (id, project_id, title, created_at, updated_at, mode, selected_provider_id, selected_model_id, pinned, retention_days)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, project_id, persona_id, title, created_at, updated_at, mode, selected_provider_id, selected_model_id, pinned, retention_days)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          project_id = excluded.project_id,
+          persona_id = excluded.persona_id,
+          title = excluded.title,
+          updated_at = excluded.updated_at,
+          mode = excluded.mode,
+          selected_provider_id = excluded.selected_provider_id,
+          selected_model_id = excluded.selected_model_id,
+          pinned = excluded.pinned,
+          retention_days = excluded.retention_days
       `);
       for (const c of payload.conversations) {
-        insConv.run(
+        upsertConv.run(
           c.id,
           c.projectId ?? null,
+          c.personaId ?? null,
           c.title,
           c.createdAt,
           c.updatedAt,
@@ -547,15 +582,36 @@ export class SqliteMemoryDatabase {
         );
       }
 
-      const insMsg = this.db.prepare(`
+      const validMessages = payload.messages.filter((m) => keepConvIds.has(m.conversationId));
+      const existingMsgs = (
+        this.db.prepare("SELECT id FROM messages").all() as Array<{ id: string }>
+      ).map((r) => r.id);
+      const keepMsgIds = new Set(validMessages.map((m) => m.id));
+      const delMsgStmt = this.db.prepare("DELETE FROM messages WHERE id = ?");
+      for (const oldMsgId of existingMsgs) {
+        if (!keepMsgIds.has(oldMsgId)) delMsgStmt.run(oldMsgId);
+      }
+
+      const upsertMsg = this.db.prepare(`
         INSERT INTO messages
           (id, conversation_id, role, created_at, provider_id, model_id, connection_label, parts_json, routing_reason, fallback_reason, usage_event_id, regenerated_from_message_id, retrieved_memory_ids_json, context_tokens_used)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          conversation_id = excluded.conversation_id,
+          role = excluded.role,
+          provider_id = excluded.provider_id,
+          model_id = excluded.model_id,
+          connection_label = excluded.connection_label,
+          parts_json = excluded.parts_json,
+          routing_reason = excluded.routing_reason,
+          fallback_reason = excluded.fallback_reason,
+          usage_event_id = excluded.usage_event_id,
+          regenerated_from_message_id = excluded.regenerated_from_message_id,
+          retrieved_memory_ids_json = excluded.retrieved_memory_ids_json,
+          context_tokens_used = excluded.context_tokens_used
       `);
-      const validConvIds = new Set(payload.conversations.map((c) => c.id));
-      for (const m of payload.messages) {
-        if (!validConvIds.has(m.conversationId)) continue;
-        insMsg.run(
+      for (const m of validMessages) {
+        upsertMsg.run(
           m.id,
           m.conversationId,
           m.role,
@@ -585,12 +641,22 @@ export class SqliteMemoryDatabase {
 
   public writeConnections(connections: readonly ProviderConnection[]): void {
     this.runTransaction(() => {
-      this.db.exec("DELETE FROM connections;");
-      const ins = this.db.prepare(
-        "INSERT INTO connections (id, provider_id, payload_json) VALUES (?, ?, ?)",
-      );
+      const existingIds = (
+        this.db.prepare("SELECT id FROM connections").all() as Array<{ id: string }>
+      ).map((r) => r.id);
+      const keepIds = new Set(connections.map((c) => c.id));
+      const delStmt = this.db.prepare("DELETE FROM connections WHERE id = ?");
+      for (const oldId of existingIds) {
+        if (!keepIds.has(oldId)) delStmt.run(oldId);
+      }
+      const upsert = this.db.prepare(`
+        INSERT INTO connections (id, provider_id, payload_json) VALUES (?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          provider_id = excluded.provider_id,
+          payload_json = excluded.payload_json
+      `);
       for (const c of connections) {
-        ins.run(c.id, c.providerId, JSON.stringify(c));
+        upsert.run(c.id, c.providerId, JSON.stringify(c));
       }
     });
   }

@@ -84,20 +84,36 @@ export function reorderConnectionPriority(
 }
 
 /**
+ * Checks if a connection is currently inside a bounded post-error cooldown window.
+ */
+export function isConnectionInCooldown(conn: ProviderConnection, nowMs = Date.now()): boolean {
+  if (!conn.lastFailedRequestAt) return false;
+  const failedAt = Date.parse(conn.lastFailedRequestAt);
+  if (Number.isNaN(failedAt)) return false;
+  const elapsed = nowMs - failedAt;
+  if (elapsed < 0) return false;
+  if (conn.status === "rate-limited") return elapsed < 45_000;
+  if (conn.status === "temporarily-unavailable") return elapsed < 20_000;
+  return false;
+}
+
+/**
  * Returns eligible connections for a provider ordered with the default key first,
- * followed by connection health and ascending priority. Excludes disabled and
- * invalid-key / quota-exhausted connections.
+ * followed by connection health, cooldown state, and ascending priority. Excludes
+ * disabled and invalid-key / quota-exhausted connections.
  */
 export function selectEligibleConnections(
   connections: readonly ProviderConnection[],
   providerId: string,
   excludedConnectionIds?: ReadonlySet<string>,
+  nowMs = Date.now(),
 ): ProviderConnection[] {
-  const healthRank = (status: ProviderConnection["status"]): number => {
-    if (status === "healthy") return 0;
-    if (status === "unknown") return 1;
-    if (status === "temporarily-unavailable" || status === "network-error") return 2;
-    if (status === "rate-limited") return 3;
+  const healthRank = (conn: ProviderConnection): number => {
+    if (conn.status === "healthy") return 0;
+    if (conn.status === "unknown") return 1;
+    if (isConnectionInCooldown(conn, nowMs)) return 4;
+    if (conn.status === "temporarily-unavailable" || conn.status === "network-error") return 2;
+    if (conn.status === "rate-limited") return 3;
     return 4;
   };
 
@@ -118,10 +134,13 @@ export function selectEligibleConnections(
         c.status !== "quota-exhausted",
     )
     .sort((a, b) => {
+      const aCooldown = isConnectionInCooldown(a, nowMs);
+      const bCooldown = isConnectionInCooldown(b, nowMs);
+      if (aCooldown !== bCooldown) return aCooldown ? 1 : -1;
       if (a.isDefault !== b.isDefault) {
         return a.isDefault ? -1 : 1;
       }
-      const rankDiff = healthRank(a.status) - healthRank(b.status);
+      const rankDiff = healthRank(a) - healthRank(b);
       if (rankDiff !== 0) return rankDiff;
       const quotaDiff = quotaRemainingScore(b) - quotaRemainingScore(a);
       if (quotaDiff !== 0) return quotaDiff;

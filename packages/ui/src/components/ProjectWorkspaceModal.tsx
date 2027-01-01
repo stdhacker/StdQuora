@@ -1,7 +1,25 @@
 import React, { useMemo, useState } from "react";
-import { buildProjectHealthSnapshot, buildProjectKnowledgeGraph } from "@std-quora/core";
+import {
+  ALLOWED_DOCUMENT_EXTENSIONS,
+  buildProjectHealthSnapshot,
+  buildProjectKnowledgeGraph,
+  extractTextLocallyFromBytes,
+  formatBytes,
+  validateDocumentFile,
+} from "@std-quora/core";
 import type { ProjectTimelineEventType } from "@std-quora/shared";
-import { Activity, Clock, FolderKanban, GitBranch, Plus, Trash2, X } from "lucide-react";
+import {
+  Activity,
+  Clock,
+  FileText,
+  FolderKanban,
+  GitBranch,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import type { WorkspaceStore } from "../state/useWorkspaceStore.ts";
 
 export function ProjectWorkspaceModal({
@@ -16,7 +34,8 @@ export function ProjectWorkspaceModal({
   const [selectedProjId, setSelectedProjId] = useState<string>(
     () => store.activeConversation?.projectId ?? store.memoryData.projects[0]?.id ?? "",
   );
-  const [tab, setTab] = useState<"overview" | "timeline" | "graph">("overview");
+  const [tab, setTab] = useState<"overview" | "files" | "timeline" | "graph">("overview");
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Create new project state
   const [creating, setCreating] = useState(false);
@@ -284,6 +303,23 @@ export function ProjectWorkspaceModal({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setTab("files")}
+                    className={`rounded-lg px-3 py-1 font-medium ${
+                      tab === "files"
+                        ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    <FileText className="inline h-3 w-3 mr-1" />
+                    Files (
+                    {
+                      store.memoryData.fileReferences.filter((f) => f.projectId === activeProj.id)
+                        .length
+                    }
+                    )
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setTab("timeline")}
                     className={`rounded-lg px-3 py-1 font-medium ${
                       tab === "timeline"
@@ -480,6 +516,106 @@ export function ProjectWorkspaceModal({
                         </div>
                       </div>
                     </div>
+                  </div>
+                ) : null}
+
+                {tab === "files" ? (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] text-slate-500">
+                        Index documents and source files strictly inside{" "}
+                        <strong>{activeProj.name}</strong>. Files are extracted locally and treated
+                        as untrusted reference data.
+                      </p>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        accept={ALLOWED_DOCUMENT_EXTENSIONS.join(",")}
+                        className="hidden"
+                        onChange={async (e) => {
+                          const files = Array.from(e.target.files ?? []);
+                          e.target.value = "";
+                          for (const file of files) {
+                            const check = validateDocumentFile(file.name, file.size);
+                            if (!check.valid) {
+                              store.notify(check.reason ?? `Skipped ${file.name}`);
+                              continue;
+                            }
+                            const buf = await file.arrayBuffer();
+                            const ext = extractTextLocallyFromBytes(file.name, new Uint8Array(buf));
+                            store.indexProjectFile(activeProj.id, {
+                              fileName: file.name,
+                              mimeType: file.type || "text/plain",
+                              sizeBytes: file.size,
+                              extractedText: ext.text,
+                            });
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 font-medium text-slate-950"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        Index files
+                      </button>
+                    </div>
+
+                    {(() => {
+                      const projFiles = store.memoryData.fileReferences.filter(
+                        (f) => f.projectId === activeProj.id,
+                      );
+                      if (projFiles.length === 0) {
+                        return (
+                          <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-800 p-6 text-center text-[11px] text-slate-400">
+                            No files indexed in this project yet.
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800/70 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                          {projFiles.map((f) => (
+                            <div
+                              key={f.id}
+                              className="p-3 flex items-start justify-between gap-3 text-[11px]"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="font-medium truncate flex items-center gap-2">
+                                  <span>{f.fileName}</span>
+                                  <span className="text-[10px] text-slate-400 tabular-nums">
+                                    {formatBytes(f.sizeBytes)} · Hash {f.contentHash}
+                                  </span>
+                                </div>
+                                <p className="text-slate-500 line-clamp-2">{f.summary}</p>
+                                <div className="text-[10px] text-slate-400">
+                                  Indexed {new Date(f.indexedAt).toLocaleString()}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  title="Re-index updated file"
+                                  onClick={() => fileInputRef.current?.click()}
+                                  className="rounded-lg p-1.5 text-slate-400 hover:text-cyan-400"
+                                >
+                                  <RefreshCw className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Remove from project index"
+                                  onClick={() => store.removeProjectFileReference(f.id)}
+                                  className="rounded-lg p-1.5 text-slate-400 hover:text-rose-500"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : null}
 

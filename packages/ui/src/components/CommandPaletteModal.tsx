@@ -2,8 +2,11 @@ import React, { useMemo, useState } from "react";
 import {
   ArchiveRestore,
   BarChart3,
+  BookMarked,
   Brain,
   Columns2,
+  FileDiff,
+  FlaskConical,
   FolderKanban,
   KeyRound,
   MessageSquarePlus,
@@ -11,6 +14,7 @@ import {
   Search,
   Settings,
   Sun,
+  Workflow,
   X,
 } from "lucide-react";
 import type { WorkspaceStore } from "../state/useWorkspaceStore.ts";
@@ -57,6 +61,50 @@ export function CommandPaletteModal({
         run: () => {
           store.setActiveSection("chat");
           onToggleArena?.();
+        },
+      },
+      {
+        id: "open-prompts",
+        label: "Open Prompt Library",
+        category: "Productivity",
+        icon: BookMarked,
+        run: () => {
+          store.setActiveSection("chat");
+          (window as unknown as { __stdqPendingModal?: string }).__stdqPendingModal = "prompts";
+          window.dispatchEvent(new CustomEvent("stdquora:open-modal", { detail: "prompts" }));
+        },
+      },
+      {
+        id: "open-workflow",
+        label: "Open Workflow Runner",
+        category: "Productivity",
+        icon: Workflow,
+        run: () => {
+          store.setActiveSection("chat");
+          (window as unknown as { __stdqPendingModal?: string }).__stdqPendingModal = "workflow";
+          window.dispatchEvent(new CustomEvent("stdquora:open-modal", { detail: "workflow" }));
+        },
+      },
+      {
+        id: "open-research",
+        label: "Open Research Mode (Model-Only Brief)",
+        category: "Productivity",
+        icon: FlaskConical,
+        run: () => {
+          store.setActiveSection("chat");
+          (window as unknown as { __stdqPendingModal?: string }).__stdqPendingModal = "research";
+          window.dispatchEvent(new CustomEvent("stdquora:open-modal", { detail: "research" }));
+        },
+      },
+      {
+        id: "open-diff",
+        label: "Open Code Diff Preview",
+        category: "Productivity",
+        icon: FileDiff,
+        run: () => {
+          store.setActiveSection("chat");
+          (window as unknown as { __stdqPendingModal?: string }).__stdqPendingModal = "diff";
+          window.dispatchEvent(new CustomEvent("stdquora:open-modal", { detail: "diff" }));
         },
       },
       {

@@ -6,9 +6,9 @@
 
 **Private Multi-Provider AI Desktop, Android & Web Studio — BYOK Security, Local-First Memory & Quota Intelligence**
 
-[![Download STD QUORA v3.0.0 Setup](<https://img.shields.io/badge/Download_v3.0.0_(Windows_Setup_.exe)-16a34a?style=for-the-badge&logo=windows&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/latest)
-[![Download STD QUORA v3.0.0 Portable](<https://img.shields.io/badge/Download_v3.0.0_(Windows_Portable_.exe)-059669?style=for-the-badge&logo=windows&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/latest)
-[![Download STD QUORA v3.0.0 APK](<https://img.shields.io/badge/Download_v3.0.0_(Android_.apk)-15803d?style=for-the-badge&logo=android&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/latest)
+[![Download STD QUORA v3.1.0 Setup](<https://img.shields.io/badge/Download_v3.1.0_(Windows_Setup_.exe)-16a34a?style=for-the-badge&logo=windows&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/latest)
+[![Download STD QUORA v3.1.0 Portable](<https://img.shields.io/badge/Download_v3.1.0_(Windows_Portable_.exe)-059669?style=for-the-badge&logo=windows&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/latest)
+[![Download STD QUORA v3.1.0 APK](<https://img.shields.io/badge/Download_v3.1.0_(Android_.apk)-15803d?style=for-the-badge&logo=android&logoColor=white>)](https://github.com/stdhacker/StdQuora/releases/latest)
 
 </div>
 
@@ -25,9 +25,9 @@ Instead of scattering prompts across browser tabs or leaking credentials, every 
 ## Download & Quick Start
 
 1. Open [**Releases**](../../releases) on the right sidebar and download:
-   - **Windows Installer:** `STD QUORA-Setup-3.0.0.exe` _(adds Start Menu & Desktop shortcuts)_
-   - **Windows Portable:** `STD QUORA-3.0.0-portable.exe` _(zero installation — run anywhere)_
-   - **Android App:** `STD-QUORA-v3.0.0-Android-Signed.apk` _(signed release APK)_
+   - **Windows Installer:** `STD QUORA-Setup-3.1.0.exe` _(adds Start Menu & Desktop shortcuts)_
+   - **Windows Portable:** `STD QUORA-3.1.0-portable.exe` _(stores data beside the EXE in `STD QUORA Data/`)_
+   - **Android App:** `STD-QUORA-v3.1.0-Android-Signed.apk` _(signed release APK)_
 2. Launch the app and enter your **Display Name** to create your local workspace profile.
 3. Go to **API Keys → Add connection** _(or **Import file** / **Restore backup**)_ to connect your own API key(s) from Google Gemini, Groq, OpenRouter, Mistral, Anthropic, etc.
 4. Start chatting right away:
@@ -68,11 +68,12 @@ Instead of scattering prompts across browser tabs or leaking credentials, every 
 
 - **100+ Independent Account & Project Connections:** Add multiple separate Google accounts, Gemini projects, Groq keys, and OpenRouter keys cleanly. Each identity keeps its own label, health status, priority, and token telemetry — never merging separate accounts or rotating keys to bypass provider limits.
 - **Smart Quota-Aware Routing & Failover:** Automatically chooses the best healthy model and connection for your prompt (**Smart**), trims history to save tokens (**Low**), or locks a specific model (**Manual**). Switch models mid-conversation or click **Regenerate** to compare with another model anytime.
-- **Arena Mode (Side-by-Side Model Comparison):** Toggle **Compare**, choose 2 to 4 models (e.g., Gemini vs Groq Llama vs OpenRouter), stream parallel responses, and click **Use this reply** to keep the best answer.
-- **Local-First SQLite Memory & Hybrid Search:** Conversations, project workspaces, extracted facts/preferences, and incremental summaries are stored offline in SQLite (`%APPDATA%\STD QUORA\database\`) and retrieved using local character-trigram + keyword semantic scoring — zero external vector DB required.
-- **Custom System Personas:** Switch per-chat or default personas (`STD QUORA`, `Cybersecurity & Code Auditor`, `Concise Senior Engineer`, `Hinglish Tutor`) or create your own reusable system prompts in Settings.
+- **Arena Mode, AI Council & Bounded Debate:** Toggle **Compare**, choose 2 to 4 models, stream parallel responses, synthesize a verdict with an **Evaluator** model, or run a bounded **2–3 round AI Debate**.
+- **Prompt Library, Workflows & Code Diff Preview:** Save reusable `{{variable}}` prompt templates, chain multi-step workflows (`{{prev}}`), run structured offline Research briefs, and inspect line-by-line code diffs safely before applying edits.
+- **Local-First SQLite Memory & Project Knowledge Base:** Conversations, project workspaces, indexed project files, extracted facts/preferences, and incremental summaries are stored offline in SQLite (`STD QUORA Data/` in Portable mode or `%APPDATA%\STD QUORA\` when installed).
+- **Custom System Personas:** Switch per-chat or default personas (`STD QUORA`, `Cybersecurity & Code Auditor`, `Concise Senior Engineer`, `Hinglish Tutor`) or create, duplicate, and edit your own reusable system prompts in Settings.
 - **Global Quick Ask (`Alt+Space`) & Command Palette (`Ctrl+Shift+P`):** Summon a compact always-on-top prompt window from anywhere on Windows, or jump across views and themes instantly via keyboard.
-- **Usage Analytics & Clean Distinction:** Daily, weekly, and monthly SVG area charts plus per-connection token/request breakdown separating **provider-reported quota** from **local tracked usage**.
+- **Usage Intelligence & Model Performance Lab:** Daily, weekly, and monthly SVG area charts, per-connection token/request breakdown separating **provider-reported quota** from **local tracked usage**, and a latency/TTFT **Performance Lab**.
 - **Multi-Format Export & Encrypted Backups:** Export chats cleanly to `.md`, `.txt`, `.pdf`, `.json`, or `.html` (with optional retention timers per chat), and create/restore versioned backups with optional password-encrypted (`AES-256-GCM` + `PBKDF2-SHA256`) credential bundles.
 
 ---
@@ -130,7 +131,7 @@ node scripts/repo-vault.mjs lock
 ### Automated GitHub Releases (Windows EXE + Signed Android APK)
 
 1. Add `STDQ_REPO_KEY` plus your Android signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) under **Repo Settings → Secrets and variables → Actions**.
-2. Push a version tag (`git tag v3.0.0 && git push origin v3.0.0`) or run **Actions → Release All Platforms**.
+2. Push a version tag (`git tag v3.1.0 && git push origin v3.1.0`) or run **Actions → Release All Platforms**.
 
 ---
 

@@ -52,6 +52,9 @@ export const NeutralMessagePartSchema = z.discriminatedUnion("type", [
     attachmentId: z.string().min(1),
     mimeType: z.string().min(1),
     dataRef: z.string().min(1),
+    fileName: z.string().optional(),
+    sizeBytes: z.number().nonnegative().optional(),
+    generated: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("document"),
@@ -59,6 +62,8 @@ export const NeutralMessagePartSchema = z.discriminatedUnion("type", [
     title: z.string().min(1),
     extractedText: z.string(),
     pageCount: z.number().int().positive().optional(),
+    sizeBytes: z.number().nonnegative().optional(),
+    extractionWarning: z.string().optional(),
   }),
 ]);
 export type NeutralMessagePart = z.infer<typeof NeutralMessagePartSchema>;
@@ -428,3 +433,14 @@ export const ContextRetrievalLogSchema = z.object({
   createdAt: z.string().datetime(),
 });
 export type ContextRetrievalLog = z.infer<typeof ContextRetrievalLogSchema>;
+
+export const PromptTemplateSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  description: z.string().default(""),
+  tags: z.array(z.string()).default([]),
+  content: z.string().min(1),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type PromptTemplate = z.infer<typeof PromptTemplateSchema>;

@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   Cpu,
   Download,
-  ExternalLink,
   FolderOpen,
   Info,
   MessageSquare,
@@ -50,13 +49,11 @@ const CATEGORIES: Array<{ id: SettingsCategory; label: string; icon: typeof Slid
 export function SettingsView({
   store,
   platform,
-  onOpenAbout,
   onOpenExportAll,
   onRequestClearHistory,
 }: {
   store: WorkspaceStore;
   platform: "web" | "desktop" | "mobile";
-  onOpenAbout: () => void;
   onOpenExportAll: () => void;
   onRequestClearHistory: () => void;
 }): React.ReactElement {
@@ -96,6 +93,7 @@ export function SettingsView({
   const [askRestartInstall, setAskRestartInstall] = useState(false);
 
   // Custom Persona builder state
+  const [editingPersonaId, setEditingPersonaId] = useState<string | null>(null);
   const [newPersonaName, setNewPersonaName] = useState("");
   const [newPersonaDesc, setNewPersonaDesc] = useState("");
   const [newPersonaPrompt, setNewPersonaPrompt] = useState("");
@@ -104,22 +102,36 @@ export function SettingsView({
     electronVersion: string;
     nodeVersion: string;
     platform: string;
-    arch: string;
+    arch?: string;
+    storageMode?: string;
+    storageWarning?: string | null;
+    globalShortcutRegistered?: boolean;
     dataDir: string;
     logsDir: string;
+    sqliteDbSizeBytes?: number;
+    sqliteSchemaVersion?: number;
+    sqliteIntegrityStatus?: string;
+    sqliteBackupCount?: number;
   } | null>(null);
+  const [loginItem, setLoginItem] = useState<{ openAtLogin: boolean; supported: boolean }>({
+    openAtLogin: false,
+    supported: false,
+  });
 
   useEffect(() => {
     setNameInput(store.profile?.displayName ?? "");
   }, [store.profile?.displayName]);
 
   useEffect(() => {
+    if (category === "general" && platform === "desktop") {
+      void store.getLoginItemSettings().then(setLoginItem);
+    }
     if (category === "privacy" || category === "application") {
       void store.getDiagnostics().then((d) => {
         if (d) setDiagnostics(d as typeof diagnostics);
       });
     }
-  }, [category, store]);
+  }, [category, platform, store]);
 
   const s = store.settings;
 
@@ -243,7 +255,7 @@ export function SettingsView({
   return (
     <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
       {/* Category Sidebar */}
-      <aside className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-slate-200/70 dark:border-slate-800/70 bg-white/50 dark:bg-[#0e1420] p-3 flex md:flex-col gap-1 overflow-x-auto">
+      <aside className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-slate-200/70 dark:border-slate-800/70 bg-white/50 dark:bg-[#0e1420] p-3 flex md:flex-col gap-1 overflow-x-auto no-scrollbar">
         {CATEGORIES.map((cat) => {
           const Icon = cat.icon;
           const active = category === cat.id;
@@ -297,22 +309,8 @@ export function SettingsView({
                   </button>
                 </form>
 
-                <div className="grid sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/70">
-                  <label className="space-y-1">
-                    <span className="font-medium">Language</span>
-                    <select
-                      value={s.language ?? "en"}
-                      onChange={(e) =>
-                        store.updateSettings({ language: e.target.value as "en" | "hi" })
-                      }
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] px-3 py-2"
-                    >
-                      <option value="en">English</option>
-                      <option value="hi">Hindi / Hinglish</option>
-                    </select>
-                  </label>
-
-                  <label className="space-y-1">
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800/70">
+                  <label className="block space-y-1 max-w-xs">
                     <span className="font-medium">Default startup page</span>
                     <select
                       value={s.startupSection ?? "chat"}
@@ -357,6 +355,18 @@ export function SettingsView({
                       onChange={(next) => store.updateSettings({ spellcheck: next })}
                     />
                   </div>
+                  {platform === "desktop" && loginItem.supported ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <span>Launch STD QUORA on Windows startup</span>
+                      <ToggleSwitch
+                        label="Launch STD QUORA on Windows startup"
+                        checked={loginItem.openAtLogin}
+                        onChange={(next) =>
+                          void store.setLoginItemSettings(next).then(setLoginItem)
+                        }
+                      />
+                    </div>
+                  ) : null}
                 </div>
               </section>
             </div>
@@ -466,19 +476,21 @@ export function SettingsView({
                 </div>
 
                 {/* Live Preview */}
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] p-3.5 space-y-2.5">
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800/70 space-y-2.5">
                   <div className="text-[10px] uppercase tracking-wider text-slate-400">
                     Live preview ({s.density ?? "comfortable"} · {s.messageWidth ?? "standard"} ·{" "}
                     {s.fontSize ?? "md"})
                   </div>
-                  <div className="flex justify-end">
-                    <span className="rounded-xl bg-slate-200 dark:bg-[#151c2c] px-3 py-1.5 text-xs">
-                      Summarize this architecture diff cleanly.
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                    Assistant responses render cleanly without bulky borders, adapting automatically
-                    to your chosen typography scale and density.
+                  <div className="rounded-xl bg-slate-50 dark:bg-[#0b0f17] p-3.5 space-y-2.5">
+                    <div className="flex justify-end">
+                      <span className="rounded-xl bg-slate-200 dark:bg-[#151c2c] px-3 py-1.5 text-xs">
+                        Summarize this architecture diff cleanly.
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                      Assistant responses render cleanly without bulky borders, adapting
+                      automatically to your chosen typography scale and density.
+                    </div>
                   </div>
                 </div>
               </section>
@@ -593,16 +605,14 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
                   {store.allPersonas.map((p) => {
                     const isActive = (s.activePersonaId ?? "default") === p.id;
                     return (
                       <div
                         key={p.id}
-                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
-                          isActive
-                            ? "border-emerald-500/40 bg-emerald-500/5"
-                            : "border-slate-200/70 dark:border-slate-800/70"
+                        className={`flex items-center justify-between gap-2 py-2.5 px-1.5 ${
+                          isActive ? "bg-emerald-500/5 rounded-lg" : ""
                         }`}
                       >
                         <div className="min-w-0">
@@ -630,15 +640,46 @@ export function SettingsView({
                           >
                             {isActive ? "Default" : "Set default"}
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => store.duplicatePersona(p.id)}
+                            title="Duplicate persona"
+                            className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] hover:border-cyan-500/40"
+                          >
+                            Duplicate
+                          </button>
                           {!p.isBuiltIn ? (
-                            <button
-                              type="button"
-                              onClick={() => store.deleteCustomPersona(p.id)}
-                              title="Delete persona"
-                              className="rounded-lg p-1.5 text-slate-400 hover:text-rose-500"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPersonaId(p.id);
+                                  setNewPersonaName(p.name);
+                                  setNewPersonaDesc(p.description);
+                                  setNewPersonaPrompt(p.systemPrompt);
+                                }}
+                                title="Edit persona"
+                                className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] hover:border-cyan-500/40"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editingPersonaId === p.id) {
+                                    setEditingPersonaId(null);
+                                    setNewPersonaName("");
+                                    setNewPersonaDesc("");
+                                    setNewPersonaPrompt("");
+                                  }
+                                  store.deleteCustomPersona(p.id);
+                                }}
+                                title="Delete persona"
+                                className="rounded-lg p-1.5 text-slate-400 hover:text-rose-500"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
                           ) : null}
                         </div>
                       </div>
@@ -649,6 +690,20 @@ export function SettingsView({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (editingPersonaId) {
+                      const ok = store.updateCustomPersona(editingPersonaId, {
+                        name: newPersonaName,
+                        description: newPersonaDesc,
+                        systemPrompt: newPersonaPrompt,
+                      });
+                      if (ok) {
+                        setEditingPersonaId(null);
+                        setNewPersonaName("");
+                        setNewPersonaDesc("");
+                        setNewPersonaPrompt("");
+                      }
+                      return;
+                    }
                     const created = store.addCustomPersona({
                       name: newPersonaName,
                       description: newPersonaDesc,
@@ -662,7 +717,25 @@ export function SettingsView({
                   }}
                   className="pt-2 border-t border-slate-100 dark:border-slate-800/70 space-y-2"
                 >
-                  <div className="text-[11px] font-medium text-slate-400">Add custom persona</div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-slate-400">
+                      {editingPersonaId ? "Edit custom persona" : "Add custom persona"}
+                    </span>
+                    {editingPersonaId ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPersonaId(null);
+                          setNewPersonaName("");
+                          setNewPersonaDesc("");
+                          setNewPersonaPrompt("");
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-slate-200"
+                      >
+                        Cancel edit
+                      </button>
+                    ) : null}
+                  </div>
                   <div className="grid sm:grid-cols-2 gap-2">
                     <input
                       type="text"
@@ -692,7 +765,7 @@ export function SettingsView({
                     type="submit"
                     className="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-[11px] font-medium text-slate-950"
                   >
-                    Save persona
+                    {editingPersonaId ? "Update persona" : "Save persona"}
                   </button>
                 </form>
               </section>
@@ -1333,7 +1406,9 @@ export function SettingsView({
                       </pre>
                     ) : null}
 
-                    {updateState.status === "update-available" && updateState.downloadUrl ? (
+                    {(updateState.status === "available" ||
+                      updateState.status === "update-available") &&
+                    updateState.downloadUrl ? (
                       <div className="flex flex-wrap gap-2 pt-1">
                         {!downloadedVersion ? (
                           <button
@@ -1380,32 +1455,47 @@ export function SettingsView({
                     </div>
                     <div>
                       App v{diagnostics.appVersion} · Electron {diagnostics.electronVersion} · Node{" "}
-                      {diagnostics.nodeVersion} ({diagnostics.platform}/{diagnostics.arch})
+                      {diagnostics.nodeVersion} ({diagnostics.platform}
+                      {diagnostics.arch ? `/${diagnostics.arch}` : ""})
                     </div>
+                    {diagnostics.storageMode ? (
+                      <div>
+                        Storage mode:{" "}
+                        {diagnostics.storageMode === "portable-local"
+                          ? "Portable (next to executable)"
+                          : diagnostics.storageMode === "portable-appdata-fallback"
+                            ? "Portable (AppData fallback — folder read-only)"
+                            : "Installed / AppData"}
+                        {typeof diagnostics.globalShortcutRegistered === "boolean"
+                          ? ` · Alt+Space hotkey: ${diagnostics.globalShortcutRegistered ? "Active" : "Unavailable"}`
+                          : ""}
+                      </div>
+                    ) : null}
+                    {diagnostics.storageWarning ? (
+                      <div className="text-amber-500">{diagnostics.storageWarning}</div>
+                    ) : null}
                     <div>Data folder: {diagnostics.dataDir}</div>
                     <div>Logs folder: {diagnostics.logsDir}</div>
+                    {typeof diagnostics.sqliteSchemaVersion === "number" ? (
+                      <div>
+                        SQLite DB: {Math.round((diagnostics.sqliteDbSizeBytes ?? 0) / 1024)} KB ·
+                        Schema v{diagnostics.sqliteSchemaVersion} · Integrity:{" "}
+                        {diagnostics.sqliteIntegrityStatus ?? "unknown"} · Backups:{" "}
+                        {diagnostics.sqliteBackupCount ?? 0}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/70">
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void store.openLogs()}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-1.5 font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                      Open logs
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onOpenAbout}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-1.5 font-medium hover:border-cyan-500/40 hover:text-cyan-400"
-                    >
-                      About {APP_CONFIG.developer.name}
-                      <ExternalLink className="h-3 w-3" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void store.openLogs()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-1.5 font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Open logs
+                  </button>
 
                   {confirmResetPrefs ? (
                     <div className="flex items-center gap-2">

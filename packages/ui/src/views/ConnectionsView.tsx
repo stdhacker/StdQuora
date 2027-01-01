@@ -103,6 +103,7 @@ export function ConnectionsView({ store }: { store: WorkspaceStore }): React.Rea
   const [collapsedProviders, setCollapsedProviders] = useState<Set<string>>(new Set());
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [detailConnId, setDetailConnId] = useState<string | null>(null);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 
   // Add connection modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -358,12 +359,12 @@ export function ConnectionsView({ store }: { store: WorkspaceStore }): React.Rea
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
             {hasCleanupCandidates ? (
               <button
                 type="button"
                 onClick={() => void store.cleanDuplicateAndCorruptConnections()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-600 dark:text-amber-300 hover:bg-amber-500/15 transition-colors"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-600 dark:text-amber-300 hover:bg-amber-500/15 transition-colors"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 Clean duplicates/invalid
@@ -373,54 +374,76 @@ export function ConnectionsView({ store }: { store: WorkspaceStore }): React.Rea
               type="button"
               disabled={store.healthRefreshing || store.connections.length === 0}
               onClick={() => void store.refreshConnectionsHealth()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#101622] px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800/70 disabled:opacity-45 transition-colors"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#101622] px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800/70 disabled:opacity-45 transition-colors"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${store.healthRefreshing ? "animate-spin" : ""}`}
               />
               {store.healthRefreshing ? "Checking..." : "Refresh Health"}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setImportPreview(null);
-                setImportModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#101622] px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              Import file
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setBackupError(null);
-                setBackupPassword("");
-                setBackupModalMode("export");
-              }}
-              disabled={store.connections.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#101622] px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800/70 disabled:opacity-45 transition-colors"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Encrypted export
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setBackupError(null);
-                setBackupPassword("");
-                setBackupRestoreText("");
-                setBackupModalMode("restore");
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#101622] px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors"
-            >
-              <Lock className="h-3.5 w-3.5" />
-              Restore backup
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setActionsMenuOpen((prev) => !prev)}
+                aria-expanded={actionsMenuOpen}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#101622] px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Import / Backup</span>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              </button>
+              {actionsMenuOpen ? (
+                <div
+                  onMouseLeave={() => setActionsMenuOpen(false)}
+                  className="absolute right-0 top-9 z-30 w-48 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-1 shadow-xl text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      setImportPreview(null);
+                      setImportModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-slate-400" />
+                    Import key file...
+                  </button>
+                  <button
+                    type="button"
+                    disabled={store.connections.length === 0}
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      setBackupError(null);
+                      setBackupPassword("");
+                      setBackupModalMode("export");
+                    }}
+                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    <Download className="h-3.5 w-3.5 text-slate-400" />
+                    Encrypted export...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      setBackupError(null);
+                      setBackupPassword("");
+                      setBackupRestoreText("");
+                      setBackupModalMode("restore");
+                    }}
+                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Lock className="h-3.5 w-3.5 text-slate-400" />
+                    Restore backup...
+                  </button>
+                </div>
+              ) : null}
+            </div>
             <button
               type="button"
               onClick={() => openAddModalFor("google-gemini")}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1.5 text-xs font-medium text-slate-950 transition-colors"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1.5 text-xs font-medium text-slate-950 transition-colors"
             >
               <Plus className="h-3.5 w-3.5" />
               Add connection
@@ -982,11 +1005,23 @@ export function ConnectionsView({ store }: { store: WorkspaceStore }): React.Rea
               </div>
 
               {detailConn.lastErrorCategory ? (
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300 space-y-1">
                   <div className="font-medium">
                     Last Error ({detailConn.lastResponseClassification ?? detailConn.status})
                   </div>
-                  <div className="mt-0.5 text-[11px]">{detailConn.lastErrorCategory}</div>
+                  <div className="text-[11px]">{detailConn.lastErrorCategory}</div>
+                  <div className="text-[11px] text-amber-600/90 dark:text-amber-200/80 pt-0.5">
+                    Suggested fix:{" "}
+                    {detailConn.status === "invalid-key" || detailConn.status === "auth-failed"
+                      ? "Verify or rotate this API credential in the provider dashboard, then click Test Connection."
+                      : detailConn.status === "rate-limited"
+                        ? "Temporary rate limit hit; Smart routing enforces a short cooldown automatically."
+                        : detailConn.status === "quota-exhausted"
+                          ? "Quota exhausted on this account/project; wait for reset or check billing."
+                          : detailConn.status === "network-error"
+                            ? "Check internet access, proxy/firewall, or custom Base URL settings."
+                            : "Click Test Connection to run a live health check."}
+                  </div>
                 </div>
               ) : null}
 

@@ -7,10 +7,10 @@ export const APP_CONFIG = {
   shortName: "STD QUORA",
   slug: "std-quora",
   appId: "com.stdquora.app",
-  version: "3.0.0",
+  version: "3.1.0",
   tagline: "BYOK-first multi-provider AI workspace",
   webBasePath: "/StdQuora/",
-  releaseChannel: "v3.0.0",
+  releaseChannel: "v3.1.0",
   githubRepo: "stdhacker/StdQuora",
   sharedGatewayEnabledByDefault: false,
   developer: {

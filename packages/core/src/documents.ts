@@ -1,13 +1,42 @@
 export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
 export const MAX_DOCUMENT_PAGES = 150;
+export const ALLOWED_IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"] as const;
 export const ALLOWED_DOCUMENT_EXTENSIONS = [
   ".txt",
   ".md",
   ".markdown",
   ".csv",
+  ".tsv",
+  ".log",
   ".json",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".xml",
+  ".ini",
   ".pdf",
   ".docx",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".py",
+  ".go",
+  ".rs",
+  ".java",
+  ".c",
+  ".cpp",
+  ".h",
+  ".cs",
+  ".html",
+  ".css",
+  ".sql",
+  ".sh",
+  ".ps1",
+  ".bat",
 ] as const;
 
 export interface DocumentValidationResult {
@@ -19,6 +48,42 @@ export interface DocumentChunk {
   index: number;
   label: string;
   text: string;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function isImageFileCandidate(name: string, mimeType?: string): boolean {
+  if (mimeType && /^image\/(png|jpeg|jpg|webp)$/i.test(mimeType)) return true;
+  const lower = name.toLowerCase();
+  return ALLOWED_IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+export function validateImageFile(
+  name: string,
+  mimeType: string,
+  sizeBytes: number,
+): DocumentValidationResult {
+  if (sizeBytes <= 0) {
+    return { valid: false, reason: `Image "${name}" is empty (0 bytes).` };
+  }
+  if (sizeBytes > MAX_IMAGE_BYTES) {
+    return {
+      valid: false,
+      reason: `Image "${name}" exceeds the ${formatBytes(MAX_IMAGE_BYTES)} safety limit.`,
+    };
+  }
+  if (!isImageFileCandidate(name, mimeType)) {
+    return {
+      valid: false,
+      reason: `Unsupported image "${name}". Allowed: PNG, JPEG, WebP.`,
+    };
+  }
+  return { valid: true };
 }
 
 export function validateDocumentFile(name: string, sizeBytes: number): DocumentValidationResult {
@@ -95,6 +160,13 @@ export function extractTextLocallyFromBytes(
 
   const lines = decoded.split(/\r?\n/);
   const pageCount = Math.max(1, Math.ceil(lines.length / 60));
+  if (decoded.slice(0, 512).includes("\u0000")) {
+    return {
+      text: `[Unreadable binary content detected in "${name}"]`,
+      pageCount: 1,
+      warning: `"${name}" appears to contain binary bytes rather than readable UTF-8 text.`,
+    };
+  }
   return {
     text: decoded.trim(),
     pageCount,

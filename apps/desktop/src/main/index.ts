@@ -18,6 +18,7 @@ import {
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,11 +34,47 @@ import type {
 import { SqliteMemoryDatabase, type MemoryWorkspaceSnapshot } from "./SqliteMemoryDatabase.ts";
 
 app.setName(APP_CONFIG.name);
-app.setPath("userData", join(app.getPath("appData"), APP_CONFIG.name));
+
+type DesktopStorageMode = "portable-local" | "portable-appdata-fallback" | "installed";
+
+function resolveUserDataStrategy(): {
+  userDataDir: string;
+  storageMode: DesktopStorageMode;
+  storageWarning: string | null;
+} {
+  const appDataDir = join(app.getPath("appData"), APP_CONFIG.name);
+  const portableExecDir = process.env["PORTABLE_EXECUTABLE_DIR"]?.trim();
+  if (!portableExecDir) {
+    return { userDataDir: appDataDir, storageMode: "installed", storageWarning: null };
+  }
+
+  const portableDataDir = join(portableExecDir, "STD QUORA Data");
+  const probePath = join(portableDataDir, `.write-probe-${process.pid}`);
+  try {
+    mkdirSync(portableDataDir, { recursive: true });
+    writeFileSync(probePath, "ok", "utf8");
+    unlinkSync(probePath);
+    return {
+      userDataDir: portableDataDir,
+      storageMode: "portable-local",
+      storageWarning: null,
+    };
+  } catch {
+    return {
+      userDataDir: appDataDir,
+      storageMode: "portable-appdata-fallback",
+      storageWarning:
+        "Portable executable folder is read-only or restricted; using %APPDATA%\\STD QUORA instead.",
+    };
+  }
+}
+
+const resolvedStorage = resolveUserDataStrategy();
+app.setPath("userData", resolvedStorage.userDataDir);
 
 /**
  * All desktop app data (SQLite DB, backups, attachments, indexes, logs, encrypted vault)
- * lives in %APPDATA%\STD QUORA (app.getPath("userData")).
+ * lives in portable `STD QUORA Data` (when running writable Portable EXE) or `%APPDATA%\STD QUORA`.
  */
 function getAppDataDir(): string {
   const dir = app.getPath("userData");
@@ -60,9 +97,19 @@ function redactSecretLikeText(input: string): string {
     .trim();
 }
 
+const MAX_APP_LOG_BYTES = 1_048_576;
+
 function appendAppLog(level: "info" | "warn" | "error", message: string): void {
   try {
-    const logPath = join(getLogsDir(), "app.log");
+    const logsDir = getLogsDir();
+    const logPath = join(logsDir, "app.log");
+    if (existsSync(logPath) && statSync(logPath).size >= MAX_APP_LOG_BYTES) {
+      try {
+        renameSync(logPath, join(logsDir, "app.log.1"));
+      } catch {
+        // Ignore rotation failure cleanly
+      }
+    }
     const line = `[${new Date().toISOString()}] [${level.toUpperCase()}] ${redactSecretLikeText(message)}\n`;
     appendFileSync(logPath, line, "utf8");
   } catch {
@@ -114,6 +161,7 @@ let mainWindowRef: BrowserWindow | null = null;
 let quickWindowRef: BrowserWindow | null = null;
 let pendingVerifiedUpdate: PendingVerifiedUpdate | null = null;
 let sqliteDb: SqliteMemoryDatabase | null = null;
+let globalShortcutRegistered = false;
 
 function toggleQuickMiniWindow(): void {
   if (quickWindowRef && !quickWindowRef.isDestroyed()) {
@@ -151,6 +199,21 @@ function toggleQuickMiniWindow(): void {
   quickWin.on("closed", () => {
     quickWindowRef = null;
   });
+  quickWin.webContents.setWindowOpenHandler((details) => {
+    if (details.url.startsWith("https://")) {
+      void shell.openExternal(details.url);
+    }
+    return { action: "deny" };
+  });
+  quickWin.webContents.on("will-navigate", (event, url) => {
+    const devUrl = process.env["ELECTRON_RENDERER_URL"];
+    if (devUrl && url.startsWith(devUrl)) {
+      return;
+    }
+    if (!url.startsWith("file://")) {
+      event.preventDefault();
+    }
+  });
 
   const rendererUrl = process.env["ELECTRON_RENDERER_URL"];
   if (rendererUrl) {
@@ -167,8 +230,8 @@ function createMainWindow(): void {
   const mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
-    minWidth: 920,
-    minHeight: 620,
+    minWidth: 780,
+    minHeight: 580,
     frame: false,
     titleBarStyle: "hidden",
     title: APP_CONFIG.name,
@@ -243,7 +306,7 @@ void app.whenReady().then(() => {
       responseHeaders: {
         ...details.responseHeaders,
         "Content-Security-Policy": [
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com https://api.groq.com https://openrouter.ai https://api.mistral.ai https://api.openai.com https://api.anthropic.com https://api.cerebras.ai https://api.cohere.com https://api.deepseek.com http://localhost:* http://127.0.0.1:*;",
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://* http://localhost:* http://127.0.0.1:*;",
         ],
       },
     });
@@ -259,33 +322,59 @@ void app.whenReady().then(() => {
 
   ipcMain.handle("desktop:get-diagnostics", () => {
     const dataDir = getAppDataDir();
-    const files = [
-      "chats.json",
-      "connections.json",
-      "usage.json",
-      "settings.json",
-      "profile.json",
-      "keys.vault.json",
-    ];
-    const fileSizes: Record<string, number> = {};
-    for (const f of files) {
-      const fp = join(dataDir, f);
-      if (existsSync(fp)) {
-        fileSizes[f] = statSync(fp).size;
-      }
-    }
+    const sqliteDiag = sqliteDb?.getDiagnostics();
+    const vaultPath = join(dataDir, "keys.vault.json");
     return {
       appName: APP_CONFIG.name,
-      appVersion: app.getVersion() || APP_CONFIG.version,
+      appVersion: APP_CONFIG.version,
       electronVersion: process.versions.electron,
       chromeVersion: process.versions.chrome,
       nodeVersion: process.versions.node,
-      platform: `${process.platform} (${process.arch})`,
+      platform: process.platform,
+      arch: process.arch,
+      storageMode: resolvedStorage.storageMode,
+      storageWarning: resolvedStorage.storageWarning,
+      globalShortcutRegistered,
       dataDir,
       logsDir: getLogsDir(),
       safeStorageAvailable: safeStorage.isEncryptionAvailable(),
-      fileSizes,
+      vaultBytes: existsSync(vaultPath) ? statSync(vaultPath).size : 0,
+      sqliteDbSizeBytes: sqliteDiag?.dbSizeBytes ?? 0,
+      sqliteSchemaVersion: sqliteDiag?.schemaVersion ?? 0,
+      sqliteIntegrityStatus: sqliteDiag?.integrityStatus ?? "unavailable",
+      sqliteBackupCount: sqliteDiag?.backupFiles.length ?? 0,
     };
+  });
+
+  ipcMain.handle("desktop:get-login-item", () => {
+    const supported = process.platform === "win32" || process.platform === "darwin";
+    if (!supported) return { openAtLogin: false, supported: false };
+    try {
+      const login = app.getLoginItemSettings();
+      return { openAtLogin: Boolean(login.openAtLogin), supported: true };
+    } catch {
+      return { openAtLogin: false, supported: false };
+    }
+  });
+
+  ipcMain.handle("desktop:set-login-item", (_event, openAtLogin: boolean) => {
+    const supported = process.platform === "win32" || process.platform === "darwin";
+    if (!supported) return { openAtLogin: false, supported: false };
+    try {
+      const exeTarget = process.env["PORTABLE_EXECUTABLE_FILE"]?.trim() || app.getPath("exe");
+      app.setLoginItemSettings({
+        openAtLogin: Boolean(openAtLogin),
+        path: exeTarget,
+      });
+      const updated = app.getLoginItemSettings();
+      return { openAtLogin: Boolean(updated.openAtLogin), supported: true };
+    } catch (err) {
+      appendAppLog(
+        "warn",
+        `Login item update failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { openAtLogin: false, supported: false };
+    }
   });
 
   ipcMain.handle("desktop:open-logs", async () => {
@@ -672,10 +761,14 @@ void app.whenReady().then(() => {
   createMainWindow();
 
   try {
-    globalShortcut.register("Alt+Space", () => {
+    globalShortcutRegistered = globalShortcut.register("Alt+Space", () => {
       toggleQuickMiniWindow();
     });
+    if (!globalShortcutRegistered) {
+      appendAppLog("warn", "Global Alt+Space shortcut could not be registered (in use by OS/app).");
+    }
   } catch (err) {
+    globalShortcutRegistered = false;
     appendAppLog(
       "warn",
       `Global Alt+Space registration skipped: ${err instanceof Error ? err.message : String(err)}`,

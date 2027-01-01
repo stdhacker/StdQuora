@@ -1,14 +1,20 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ALLOWED_DOCUMENT_EXTENSIONS,
   chunkDocumentText,
   extractTextLocallyFromBytes,
+  formatBytes,
+  isImageFileCandidate,
   validateDocumentFile,
+  validateImageFile,
 } from "@std-quora/core";
-import { PROVIDER_REGISTRY } from "@std-quora/providers";
 import type { AiMode, NeutralMessagePart } from "@std-quora/shared";
 import {
+  AlertTriangle,
+  BookMarked,
   Brain,
   Check,
+  ChevronDown,
   Clock,
   Columns2,
   Copy,
@@ -21,16 +27,50 @@ import {
   MoreHorizontal,
   Paperclip,
   RefreshCw,
+  Scale,
   Send,
+  Sparkles,
   Square,
   Trash2,
   Wand2,
+  Workflow,
   X,
 } from "lucide-react";
 import { BrandIcon } from "../components/BrandIcon.tsx";
 import { SafeMessageContent } from "../components/CodeBlock.tsx";
+import { ModelPickerPopover } from "../components/ModelPickerPopover.tsx";
 import { ProjectWorkspaceModal } from "../components/ProjectWorkspaceModal.tsx";
+import { PromptLibraryModal } from "../components/PromptLibraryModal.tsx";
+import { WorkflowModal } from "../components/WorkflowModal.tsx";
 import { estimateConversationTokens, type WorkspaceStore } from "../state/useWorkspaceStore.ts";
+
+const DRAFTS_STORAGE_KEY = "stdquora.drafts.v1";
+
+function loadSavedDraft(conversationId: string): string {
+  try {
+    const raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
+    if (!raw) return "";
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return typeof parsed[conversationId] === "string" ? parsed[conversationId]! : "";
+  } catch {
+    return "";
+  }
+}
+
+function saveDraft(conversationId: string, text: string): void {
+  try {
+    const raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    if (text.trim()) {
+      parsed[conversationId] = text;
+    } else {
+      delete parsed[conversationId];
+    }
+    localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
 
 const COMPOSER_MODES: Array<{ id: AiMode; label: string }> = [
   { id: "smart", label: "Smart" },
@@ -56,6 +96,9 @@ export function ChatView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [personaMenuOpen, setPersonaMenuOpen] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [mobileModeMenuOpen, setMobileModeMenuOpen] = useState(false);
   const [renamingHeader, setRenamingHeader] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState("");
   const [projectModalOpen, setProjectModalOpen] = useState(false);
@@ -63,12 +106,26 @@ export function ChatView({
   const [disabledContextIds, setDisabledContextIds] = useState<Set<string>>(new Set());
   const [inspectedMemoryMsgId, setInspectedMemoryMsgId] = useState<string | null>(null);
   const [arenaPickerOpen, setArenaPickerOpen] = useState(false);
+  const [arenaSubMode, setArenaSubMode] = useState<"compare" | "debate">("compare");
+  const [debateRounds, setDebateRounds] = useState<2 | 3>(2);
+  const [councilEvaluatorId, setCouncilEvaluatorId] = useState("");
+  const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
+  const [workflowModalOpen, setWorkflowModalOpen] = useState(false);
+  const [workflowInitialTab, setWorkflowInitialTab] = useState<"workflow" | "research" | "diff">(
+    "workflow",
+  );
+  const [dragActive, setDragActive] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [generatingImagePending, setGeneratingImagePending] = useState(false);
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const dragDepthRef = useRef(0);
 
+  const draftKey = store.activeConversation?.id ?? "__new__";
   const estimatedTokens = estimateConversationTokens(store.activeMessages);
   const rawMode = store.activeConversation?.mode ?? store.defaultMode;
   const activeMode: AiMode = rawMode === "auto" ? "smart" : rawMode;
@@ -77,40 +134,109 @@ export function ChatView({
       ?.text ?? "";
 
   useEffect(() => {
-    if (!store.settings.autoScroll) return;
+    setComposerText(loadSavedDraft(draftKey));
+  }, [draftKey]);
+
+  useEffect(() => {
+    const consumePending = (detail: unknown): void => {
+      if (detail === "prompts") setPromptLibraryOpen(true);
+      else if (detail === "workflow" || detail === "research" || detail === "diff") {
+        setWorkflowInitialTab(detail);
+        setWorkflowModalOpen(true);
+      }
+    };
+    const w = window as unknown as { __stdqPendingModal?: string };
+    if (w.__stdqPendingModal) {
+      consumePending(w.__stdqPendingModal);
+      delete w.__stdqPendingModal;
+    }
+    const handler = (ev: Event): void => {
+      consumePending((ev as CustomEvent).detail);
+      delete w.__stdqPendingModal;
+    };
+    window.addEventListener("stdquora:open-modal", handler);
+    return () => window.removeEventListener("stdquora:open-modal", handler);
+  }, []);
+
+  useEffect(() => {
+    saveDraft(draftKey, composerText);
+  }, [draftKey, composerText]);
+
+  useEffect(() => {
+    if (!store.isStreaming) {
+      setGeneratingImagePending(false);
+    }
+  }, [store.isStreaming]);
+
+  useEffect(() => {
+    isNearBottomRef.current = true;
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [store.activeConversation?.id]);
+
+  useEffect(() => {
+    if (!store.settings.autoScroll || !isNearBottomRef.current) return;
     const el = scrollContainerRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
     messagesEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
-  }, [
-    store.settings.autoScroll,
-    store.activeConversation?.id,
-    store.activeMessages.length,
-    lastMsgText,
-  ]);
+  }, [store.settings.autoScroll, store.activeMessages.length, lastMsgText]);
 
   useEffect(() => {
     const closeMenus = (): void => {
       setHeaderMenuOpen(false);
+      setPersonaMenuOpen(false);
+      setProjectMenuOpen(false);
+      setMobileModeMenuOpen(false);
       setRegenMenuForId(null);
     };
-    if (headerMenuOpen || regenMenuForId) {
+    const onEsc = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") closeMenus();
+    };
+    if (
+      headerMenuOpen ||
+      personaMenuOpen ||
+      projectMenuOpen ||
+      mobileModeMenuOpen ||
+      regenMenuForId
+    ) {
       window.addEventListener("click", closeMenus);
-      return () => window.removeEventListener("click", closeMenus);
+      window.addEventListener("keydown", onEsc);
+      return () => {
+        window.removeEventListener("click", closeMenus);
+        window.removeEventListener("keydown", onEsc);
+      };
     }
-  }, [headerMenuOpen, regenMenuForId]);
+  }, [headerMenuOpen, mobileModeMenuOpen, personaMenuOpen, projectMenuOpen, regenMenuForId]);
 
   const handleSend = (e?: React.FormEvent): void => {
     e?.preventDefault();
     if (!composerText.trim() && pendingAttachments.length === 0) return;
+    setAttachmentError(null);
+    isNearBottomRef.current = true;
+    const wantsImage =
+      imageGenMode || /^\s*(?:generate|create|draw|make)\s+(?:an?\s+)?image\b/i.test(composerText);
+    if (wantsImage && !store.arenaModeEnabled) {
+      setGeneratingImagePending(true);
+    }
     if (store.arenaModeEnabled) {
-      void store.runArenaComparison(
-        composerText,
-        pendingAttachments,
-        undefined,
-        disabledContextIds,
-      );
+      if (arenaSubMode === "debate") {
+        void store.runAiDebate({
+          topic: composerText,
+          modelIds: store.arenaSelectedModelIds,
+          maxRounds: debateRounds,
+        });
+      } else {
+        void store.runArenaComparison(
+          composerText,
+          pendingAttachments,
+          undefined,
+          disabledContextIds,
+        );
+      }
     } else {
       store.sendMockMessage(composerText, pendingAttachments, {
         forceImageGeneration: imageGenMode,
@@ -118,6 +244,7 @@ export function ChatView({
       });
     }
     setComposerText("");
+    saveDraft(draftKey, "");
     setPendingAttachments([]);
     setImageGenMode(false);
     setContextPreviewOpen(false);
@@ -131,60 +258,124 @@ export function ChatView({
     });
   };
 
+  const attachFile = async (file: File): Promise<void> => {
+    setAttachmentError(null);
+    if (isImageFileCandidate(file.name, file.type)) {
+      const check = validateImageFile(file.name, file.type, file.size);
+      if (!check.valid) {
+        setAttachmentError(check.reason ?? "Unsupported image file.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === "string" ? reader.result : "";
+        if (!dataUrl) {
+          setAttachmentError(`Could not read image "${file.name}".`);
+          return;
+        }
+        setPendingAttachments((prev) => [
+          ...prev,
+          {
+            type: "image",
+            attachmentId: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            mimeType: file.type || "image/png",
+            dataRef: dataUrl,
+            fileName: file.name,
+            sizeBytes: file.size,
+          },
+        ]);
+      };
+      reader.onerror = () => setAttachmentError(`Failed reading image "${file.name}".`);
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    const validation = validateDocumentFile(file.name, file.size);
+    if (!validation.valid) {
+      setAttachmentError(validation.reason ?? "Unsupported file format.");
+      return;
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const extracted = extractTextLocallyFromBytes(file.name, new Uint8Array(buffer));
+      const chunks = chunkDocumentText(extracted.text, 4000);
+      setPendingAttachments((prev) => [
+        ...prev,
+        {
+          type: "document",
+          attachmentId: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: file.name,
+          extractedText: extracted.text.slice(0, 12000),
+          pageCount: extracted.pageCount || chunks.length,
+          sizeBytes: file.size,
+          ...(extracted.warning ? { extractionWarning: extracted.warning } : {}),
+        },
+      ]);
+      if (extracted.warning) {
+        setAttachmentError(extracted.warning);
+      }
+    } catch {
+      setAttachmentError(`Could not read "${file.name}". Check file permissions or integrity.`);
+    }
+  };
+
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      store.notify("Select a PNG, JPEG, or WebP image.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === "string" ? reader.result : "";
-      if (!dataUrl) return;
-      setPendingAttachments((prev) => [
-        ...prev,
-        {
-          type: "image",
-          attachmentId: `att-${Date.now()}`,
-          mimeType: file.type,
-          dataRef: dataUrl,
-        },
-      ]);
-    };
-    reader.readAsDataURL(file);
+    await attachFile(file);
   };
 
   const handleDocFileChange = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    const validation = validateDocumentFile(file.name, file.size);
-    if (!validation.valid) {
-      store.notify(validation.reason ?? "Unsupported document format.");
-      return;
-    }
-    const buffer = await file.arrayBuffer();
-    const extracted = extractTextLocallyFromBytes(file.name, new Uint8Array(buffer));
-    const chunks = chunkDocumentText(extracted.text, 4000);
-    setPendingAttachments((prev) => [
-      ...prev,
-      {
-        type: "document",
-        attachmentId: `att-${Date.now()}`,
-        title: file.name,
-        extractedText: extracted.text.slice(0, 12000),
-        pageCount: extracted.pageCount || chunks.length,
-      },
-    ]);
-    store.notify(`Attached ${file.name}`);
+    await attachFile(file);
   };
+
+  const hasPendingImage = pendingAttachments.some((p) => p.type === "image");
+  const capabilityWarning =
+    activeMode === "manual" && hasPendingImage && !store.selectedModel.vision
+      ? `${store.selectedModel.displayName} does not support image attachments. Switch to Smart mode or pick a Vision model.`
+      : activeMode === "manual" && imageGenMode && !store.selectedModel.imageGeneration
+        ? `${store.selectedModel.displayName} is text-only and cannot generate images. Switch to Smart mode or pick an Image model.`
+        : null;
 
   const textChatModels = store.models.filter((m) => !m.imageGeneration);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      onDragEnter={(e) => {
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setDragActive(true);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragActive(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        dragDepthRef.current = 0;
+        setDragActive(false);
+        const files = Array.from(e.dataTransfer?.files ?? []);
+        for (const f of files.slice(0, 5)) {
+          void attachFile(f);
+        }
+      }}
+      className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      {dragActive ? (
+        <div className="pointer-events-none absolute inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-cyan-500/70 bg-cyan-500/10 backdrop-blur-xs">
+          <div className="rounded-xl bg-white dark:bg-[#101622] border border-cyan-500/40 px-4 py-2.5 text-xs font-medium text-cyan-500 shadow-lg">
+            Drop images, documents, or code files to attach
+          </div>
+        </div>
+      ) : null}
       {/* Restraint Header Bar */}
       <header className="flex items-center justify-between gap-3 px-4 md:px-6 py-2.5 border-b border-slate-200/70 dark:border-slate-800/70 bg-white/70 dark:bg-[#101622]/70 backdrop-blur-xs shrink-0">
         <div className="min-w-0 flex items-center gap-2">
@@ -217,60 +408,184 @@ export function ChatView({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0 relative">
-          <select
-            value={store.activePersona.id}
-            onChange={(e) => store.setConversationPersona(e.target.value)}
-            aria-label="Assistant persona"
-            className="max-w-[140px] rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-300"
-          >
-            {store.allPersonas.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-
-          {store.memoryData.projects.length > 0 && store.activeConversation ? (
-            <select
-              value={store.activeConversation.projectId ?? ""}
-              onChange={(e) =>
-                store.setConversationProject(store.activeConversation!.id, e.target.value || null)
-              }
-              aria-label="Conversation project"
-              className="max-w-[140px] rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-300"
+        <div className="flex items-center gap-1.5 shrink-0 relative">
+          {/* Custom Persona Popover (no native OS select) */}
+          <div className="relative" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => {
+                setPersonaMenuOpen((v) => !v);
+                setProjectMenuOpen(false);
+                setHeaderMenuOpen(false);
+              }}
+              aria-haspopup="listbox"
+              aria-expanded={personaMenuOpen}
+              aria-label="Assistant persona"
+              title={`Persona: ${store.activePersona.name}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0b0f17] px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500/40 transition-colors"
             >
-              <option value="">No project</option>
-              {store.memoryData.projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          ) : null}
+              <Sparkles className="h-3 w-3 text-cyan-400 shrink-0" />
+              <span className="max-w-[96px] sm:max-w-[148px] truncate">
+                {store.activePersona.name}
+              </span>
+              <ChevronDown className="h-3 w-3 text-slate-400 shrink-0" />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setProjectModalOpen(true)}
-            title="Projects, timeline & knowledge graph"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 px-2 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:border-cyan-500/40 hover:text-cyan-400 transition-colors"
-          >
-            <FolderKanban className="h-3 w-3" />
-            <span className="hidden sm:inline">Projects</span>
-          </button>
+            {personaMenuOpen ? (
+              <div
+                role="listbox"
+                className="absolute right-0 top-8 z-40 w-[min(17rem,calc(100vw-2rem))] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-1.5 shadow-2xl space-y-0.5 text-xs"
+              >
+                <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                  System Persona
+                </div>
+                {store.allPersonas.map((p) => {
+                  const active = p.id === store.activePersona.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        store.setConversationPersona(p.id);
+                        setPersonaMenuOpen(false);
+                      }}
+                      className={`w-full flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                        active
+                          ? "bg-emerald-500/10 text-emerald-500"
+                          : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">{p.name}</div>
+                        {p.description ? (
+                          <div className="text-[10px] text-slate-400 truncate">{p.description}</div>
+                        ) : null}
+                      </div>
+                      {active ? <Check className="h-3.5 w-3.5 shrink-0 mt-0.5" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Unified Custom Project & Workspaces Popover */}
+          {(() => {
+            const activeProjId =
+              store.activeConversation?.projectId ?? store.pendingProjectId ?? null;
+            const activeProj = activeProjId
+              ? (store.memoryData.projects.find((p) => p.id === activeProjId) ?? null)
+              : null;
+            const hasProjects = store.memoryData.projects.length > 0;
+            return (
+              <div className="relative" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!hasProjects) {
+                      setProjectModalOpen(true);
+                      return;
+                    }
+                    setProjectMenuOpen((v) => !v);
+                    setPersonaMenuOpen(false);
+                    setHeaderMenuOpen(false);
+                  }}
+                  title="Projects, timeline & knowledge graph"
+                  aria-haspopup={hasProjects ? "listbox" : undefined}
+                  aria-expanded={hasProjects ? projectMenuOpen : undefined}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    activeProj
+                      ? "border-cyan-500/40 bg-cyan-500/10 text-cyan-400"
+                      : "border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0b0f17] text-slate-600 dark:text-slate-300 hover:border-cyan-500/40 hover:text-cyan-400"
+                  }`}
+                >
+                  <FolderKanban className="h-3 w-3 shrink-0" />
+                  <span className="max-w-[84px] sm:max-w-[130px] truncate">
+                    {activeProj ? activeProj.name : "Projects"}
+                  </span>
+                  {hasProjects ? <ChevronDown className="h-3 w-3 text-slate-400 shrink-0" /> : null}
+                </button>
+
+                {projectMenuOpen ? (
+                  <div
+                    role="listbox"
+                    className="absolute right-0 top-8 z-40 w-[min(16rem,calc(100vw-2rem))] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-1.5 shadow-2xl space-y-0.5 text-xs"
+                  >
+                    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                      Link Chat to Project
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        store.setConversationProject(store.activeConversation?.id ?? null, null);
+                        setProjectMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800/70 ${
+                        !activeProjId ? "text-emerald-500 font-medium" : "text-slate-400"
+                      }`}
+                    >
+                      <span>No project</span>
+                      {!activeProjId ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
+                    </button>
+                    <div className="max-h-48 overflow-y-auto space-y-0.5">
+                      {store.memoryData.projects.map((p) => {
+                        const active = activeProjId === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              store.setConversationProject(
+                                store.activeConversation?.id ?? null,
+                                p.id,
+                              );
+                              setProjectMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800/70 ${
+                              active
+                                ? "bg-emerald-500/10 text-emerald-500 font-medium"
+                                : "text-slate-700 dark:text-slate-200"
+                            }`}
+                          >
+                            <span className="truncate">{p.name}</span>
+                            {active ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="my-1 border-t border-slate-200/80 dark:border-slate-800/80" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProjectMenuOpen(false);
+                        setProjectModalOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-cyan-400 hover:bg-cyan-500/10 font-medium"
+                    >
+                      <FolderKanban className="h-3.5 w-3.5 shrink-0" />
+                      <span>Manage Workspaces &amp; Files...</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })()}
 
           {!store.hasAnyConfiguredKey ? (
             <button
               type="button"
               onClick={() => store.setActiveSection("connections")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-cyan-500/40 hover:text-cyan-400 transition-colors"
+              title="Configure API Keys"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-cyan-500/40 hover:text-cyan-400 transition-colors"
             >
               <KeyRound className="h-3 w-3" />
-              API Keys
+              <span>API Keys</span>
             </button>
           ) : null}
 
-          <span className="text-[11px] text-slate-400 tabular-nums">~{estimatedTokens} tok</span>
+          <span className="hidden sm:inline text-[11px] text-slate-400 tabular-nums">
+            ~{estimatedTokens} tok
+          </span>
 
           {store.activeConversation ? (
             <>
@@ -366,7 +681,14 @@ export function ChatView({
       </header>
 
       {/* Main Message Stream */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 md:px-6 py-6">
+      <div
+        ref={scrollContainerRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+        }}
+        className="flex-1 overflow-y-auto px-4 md:px-6 py-6"
+      >
         <div
           className={`${
             store.settings.messageWidth === "narrow"
@@ -480,20 +802,25 @@ export function ChatView({
                         {imageParts.length > 0 ? (
                           <div className="space-y-2">
                             {imageParts.map((part, idx) => (
-                              <div key={idx} className="relative inline-block">
+                              <div key={idx} className="space-y-1.5 inline-block">
                                 <img
                                   src={part.dataRef}
-                                  alt="Generated output"
+                                  alt={part.generated ? "Generated image" : "Assistant image"}
                                   className="max-h-96 rounded-xl border border-slate-200 dark:border-slate-800 object-contain bg-slate-950 shadow-sm"
                                 />
-                                <a
-                                  href={part.dataRef}
-                                  download={`stdquora-image-${idx + 1}.png`}
-                                  className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-cyan-500 hover:underline"
-                                >
-                                  <Download className="h-3 w-3" />
-                                  Save image
-                                </a>
+                                <div className="flex items-center gap-3 text-[11px]">
+                                  <span className="text-slate-400">
+                                    {part.generated ? "Generated image" : "Image"}
+                                  </span>
+                                  <a
+                                    href={part.dataRef}
+                                    download={`stdquora-image-${idx + 1}.png`}
+                                    className="inline-flex items-center gap-1 text-cyan-500 hover:underline"
+                                  >
+                                    <Download className="h-3 w-3" />
+                                    Save image
+                                  </a>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -502,7 +829,11 @@ export function ChatView({
                         {textPart ? (
                           <SafeMessageContent text={textPart} />
                         ) : imageParts.length === 0 ? (
-                          <p className="text-sm text-slate-400">...</p>
+                          <p className="text-sm text-slate-400">
+                            {store.isStreaming && generatingImagePending
+                              ? "Generating image..."
+                              : "..."}
+                          </p>
                         ) : null}
                       </div>
                     )}
@@ -538,8 +869,20 @@ export function ChatView({
                       ) : (
                         <>
                           {store.settings.showModelInfo ? (
-                            <span className="font-medium text-slate-500 dark:text-slate-400">
+                            <span
+                              title={msg.routingReason ?? undefined}
+                              className="font-medium text-slate-500 dark:text-slate-400"
+                            >
                               {usedModel?.displayName ?? msg.modelId ?? "Model"}
+                            </span>
+                          ) : null}
+
+                          {msg.fallbackReason ? (
+                            <span
+                              title={msg.fallbackReason}
+                              className="rounded-md bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 text-[10px] text-amber-500 max-w-[260px] truncate"
+                            >
+                              {msg.fallbackReason}
                             </span>
                           ) : null}
 
@@ -732,6 +1075,149 @@ export function ChatView({
                   </div>
                 ))}
               </div>
+
+              {/* AI Council Synthesis Control & Output */}
+              {store.arenaComparison.results.filter((r) => r.status === "done").length >= 2 ? (
+                <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800/70 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
+                      <Scale className="h-3.5 w-3.5" />
+                      <span>AI Council Evaluator</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label="Council evaluator model"
+                        value={councilEvaluatorId || store.selectedModel.id}
+                        onChange={(e) => setCouncilEvaluatorId(e.target.value)}
+                        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] px-2.5 py-1 text-[11px]"
+                      >
+                        {textChatModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.displayName}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={store.councilSynthesis?.status === "streaming"}
+                        onClick={() =>
+                          void store.runCouncilSynthesis(
+                            councilEvaluatorId || store.selectedModel.id,
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 px-3 py-1 text-[11px] font-medium text-slate-950"
+                      >
+                        <Scale className="h-3 w-3" />
+                        {store.councilSynthesis?.status === "streaming"
+                          ? "Synthesizing..."
+                          : "Synthesize verdict"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {store.councilSynthesis ? (
+                    <div className="rounded-xl border border-emerald-500/35 bg-slate-50/70 dark:bg-[#0b0f17] p-3.5 space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-medium text-emerald-400">
+                          Council Verdict · {store.councilSynthesis.evaluatorModelName}
+                        </span>
+                        <span className="text-slate-400">
+                          {store.councilSynthesis.status === "streaming"
+                            ? "Streaming..."
+                            : `${store.councilSynthesis.tokens} tok`}
+                        </span>
+                      </div>
+                      {store.councilSynthesis.error ? (
+                        <p className="text-xs text-rose-400">{store.councilSynthesis.error}</p>
+                      ) : (
+                        <div className="max-h-64 overflow-y-auto text-xs">
+                          <SafeMessageContent text={store.councilSynthesis.text} />
+                        </div>
+                      )}
+                      {store.councilSynthesis.status === "done" ? (
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={store.dismissCouncilSynthesis}
+                            className="rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-1 text-[11px]"
+                          >
+                            Dismiss
+                          </button>
+                          <button
+                            type="button"
+                            onClick={store.acceptCouncilSynthesis}
+                            className="rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1 text-[11px] font-medium text-slate-950"
+                          >
+                            Insert Council Verdict
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Bounded AI Debate Transcript */}
+          {store.debateState ? (
+            <div className="mt-6 space-y-3 rounded-2xl border border-emerald-500/30 bg-white/70 dark:bg-[#101622]/90 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-emerald-400">
+                  AI Debate · Round {store.debateState.currentRound}/{store.debateState.maxRounds} (
+                  {store.debateState.status})
+                </div>
+                <div className="flex items-center gap-2">
+                  {store.debateState.status === "running" ? (
+                    <button
+                      type="button"
+                      onClick={store.stopAiDebate}
+                      className="rounded-lg bg-rose-500/15 border border-rose-500/35 px-2.5 py-1 text-[11px] text-rose-400"
+                    >
+                      Stop debate
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={store.acceptDebateSummary}
+                        className="rounded-lg bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[11px] font-medium text-slate-950"
+                      >
+                        Save to chat
+                      </button>
+                      <button
+                        type="button"
+                        onClick={store.dismissDebate}
+                        className="text-xs text-slate-400 hover:text-slate-200"
+                      >
+                        Dismiss
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="space-y-2.5 max-h-96 overflow-y-auto">
+                {store.debateState.turns.map((turn, idx) => (
+                  <div
+                    key={`${turn.round}-${turn.modelId}-${idx}`}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b0f17] p-3 space-y-1.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span className="font-medium text-slate-200">
+                        Round {turn.round} · {turn.modelName}
+                      </span>
+                      <span>
+                        {turn.status === "streaming" ? "Thinking..." : `${turn.tokens} tok`}
+                      </span>
+                    </div>
+                    {turn.error ? (
+                      <p className="text-rose-400">{turn.error}</p>
+                    ) : (
+                      <SafeMessageContent text={turn.text || "..."} />
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           ) : null}
         </div>
@@ -749,6 +1235,36 @@ export function ChatView({
                 : "max-w-3xl"
           } mx-auto rounded-2xl border border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#101622] px-3.5 py-3 shadow-sm focus-within:border-cyan-500/50 transition-colors space-y-2.5`}
         >
+          {attachmentError ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{attachmentError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAttachmentError(null)}
+                className="text-slate-400 hover:text-slate-200"
+                aria-label="Dismiss attachment warning"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ) : null}
+
+          {capabilityWarning ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-[11px] text-cyan-700 dark:text-cyan-300">
+              <span>{capabilityWarning}</span>
+              <button
+                type="button"
+                onClick={() => store.setConversationMode("smart")}
+                className="shrink-0 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 px-2 py-0.5 font-medium"
+              >
+                Switch to Smart
+              </button>
+            </div>
+          ) : null}
+
           {pendingAttachments.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {pendingAttachments.map((att, idx) => (
@@ -756,7 +1272,32 @@ export function ChatView({
                   key={idx}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300"
                 >
-                  {att.type === "image" ? "Image" : att.type === "document" ? att.title : "File"}
+                  {att.type === "image" ? (
+                    <>
+                      <img
+                        src={att.dataRef}
+                        alt={att.fileName ?? "Image"}
+                        className="h-4 w-4 rounded object-cover"
+                      />
+                      <span className="max-w-[140px] truncate">{att.fileName ?? "Image"}</span>
+                      <span className="text-[10px] text-slate-400">
+                        {att.mimeType.replace("image/", "").toUpperCase()}
+                        {att.sizeBytes ? ` · ${formatBytes(att.sizeBytes)}` : ""}
+                      </span>
+                    </>
+                  ) : att.type === "document" ? (
+                    <>
+                      <FileText className="h-3.5 w-3.5 text-cyan-500 shrink-0" />
+                      <span className="max-w-[160px] truncate">{att.title}</span>
+                      {att.sizeBytes ? (
+                        <span className="text-[10px] text-slate-400">
+                          {formatBytes(att.sizeBytes)}
+                        </span>
+                      ) : null}
+                    </>
+                  ) : (
+                    "File"
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -772,31 +1313,55 @@ export function ChatView({
             </div>
           ) : null}
 
-          <textarea
-            value={composerText}
-            onChange={(e) => setComposerText(e.target.value)}
-            spellCheck={store.settings.spellcheck}
-            onKeyDown={(e) => {
-              if (store.settings.enterToSend) {
-                if (e.key === "Enter" && !e.shiftKey) {
+          <div className="flex items-end gap-2">
+            <textarea
+              value={composerText}
+              onChange={(e) => setComposerText(e.target.value)}
+              spellCheck={store.settings.spellcheck}
+              onKeyDown={(e) => {
+                if (store.settings.enterToSend) {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSend();
+                  }
+                } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                   e.preventDefault();
                   handleSend();
                 }
-              } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                handleSend();
-              }
-            }}
-            rows={2}
-            placeholder={imageGenMode ? "Describe the image to generate..." : "Message..."}
-            aria-label="Message input"
-            className="w-full resize-none bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none leading-relaxed"
-          />
+              }}
+              rows={2}
+              placeholder={imageGenMode ? "Describe the image to generate..." : "Message..."}
+              aria-label="Message input"
+              className="flex-1 min-w-0 resize-none bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none leading-relaxed"
+            />
+            {/* Mobile compact Send / Stop button right beside the message box */}
+            <div className="sm:hidden shrink-0 pb-0.5">
+              {store.isStreaming ? (
+                <button
+                  type="button"
+                  onClick={store.stopStreaming}
+                  aria-label="Stop response"
+                  className="inline-flex items-center justify-center rounded-xl bg-rose-600 hover:bg-rose-500 p-2.5 text-white transition-colors"
+                >
+                  <Square className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  aria-label="Send message"
+                  disabled={!composerText.trim() && pendingAttachments.length === 0}
+                  className="inline-flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 p-2.5 text-slate-950 transition-colors"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/70">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {/* Smart | Low | Manual */}
-              <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] p-0.5 text-[11px]">
+          <div className="flex items-center justify-between gap-1 sm:gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/70">
+            <div className="flex items-center gap-0.5 sm:gap-1 min-w-0 flex-1 overflow-visible">
+              {/* Desktop Mode Segmented Pill: Smart | Low | Manual */}
+              <div className="hidden sm:inline-flex rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] p-0.5 text-[11px] shrink-0">
                 {COMPOSER_MODES.map((m) => (
                   <button
                     key={m.id}
@@ -813,27 +1378,54 @@ export function ChatView({
                 ))}
               </div>
 
-              {activeMode === "manual" ? (
-                <select
-                  value={store.selectedModel.id}
-                  onChange={(e) => store.switchModelMidChat(e.target.value)}
-                  aria-label="Select model"
-                  className="max-w-[220px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] px-2.5 py-1 text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/35"
+              {/* Mobile Mode Dropdown Pill (single compact chip on small Android screens) */}
+              <div className="relative sm:hidden shrink-0" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => setMobileModeMenuOpen((v) => !v)}
+                  aria-haspopup="listbox"
+                  aria-expanded={mobileModeMenuOpen}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] px-2.5 py-1 text-[11px] font-medium text-slate-800 dark:text-slate-200"
                 >
-                  {PROVIDER_REGISTRY.map((prov) => {
-                    const provModels = store.models.filter((m) => m.providerId === prov.id);
-                    if (provModels.length === 0) return null;
-                    return (
-                      <optgroup key={prov.id} label={prov.displayName}>
-                        {provModels.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.displayName}
-                          </option>
-                        ))}
-                      </optgroup>
-                    );
-                  })}
-                </select>
+                  <span>{COMPOSER_MODES.find((m) => m.id === activeMode)?.label ?? "Smart"}</span>
+                  <ChevronDown className="h-3 w-3 text-slate-400" />
+                </button>
+                {mobileModeMenuOpen ? (
+                  <div
+                    role="listbox"
+                    className="absolute left-0 bottom-8 z-40 w-32 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-1 shadow-2xl space-y-0.5 text-xs"
+                  >
+                    {COMPOSER_MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          store.setConversationMode(m.id);
+                          setMobileModeMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left ${
+                          activeMode === m.id
+                            ? "bg-emerald-500/15 text-emerald-500 font-medium"
+                            : "text-slate-700 dark:text-slate-200 hover:bg-slate-800/60"
+                        }`}
+                      >
+                        <span>{m.label}</span>
+                        {activeMode === m.id ? <Check className="h-3 w-3" /> : null}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Model selection shown ONLY in Manual mode (hidden in Smart & Low) */}
+              {activeMode === "manual" ? (
+                <ModelPickerPopover
+                  selectedModel={store.selectedModel}
+                  models={store.models}
+                  connections={store.connections}
+                  compactLabel={store.selectedModel.displayName}
+                  onSelectModel={(modelId) => store.switchModelMidChat(modelId, true)}
+                />
               ) : null}
 
               <button
@@ -841,14 +1433,14 @@ export function ChatView({
                 onClick={() => setImageGenMode(!imageGenMode)}
                 title="Generate image"
                 aria-pressed={imageGenMode}
-                className={`rounded-lg p-1.5 transition-colors ${
+                className={`rounded-lg p-1 sm:p-1.5 transition-colors ${
                   imageGenMode
                     ? "bg-cyan-500/15 text-cyan-500"
                     : "text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
                 }`}
                 aria-label="Generate image"
               >
-                <Wand2 className="h-4 w-4" />
+                <Wand2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               </button>
 
               <input
@@ -862,27 +1454,50 @@ export function ChatView({
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
                 title="Attach image"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                className="rounded-lg p-1 sm:p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
                 aria-label="Attach image"
               >
-                <ImagePlus className="h-4 w-4" />
+                <ImagePlus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               </button>
 
               <input
                 ref={docInputRef}
                 type="file"
-                accept=".txt,.md,.json,.csv,.pdf,.docx"
+                accept={ALLOWED_DOCUMENT_EXTENSIONS.join(",")}
                 onChange={(e) => void handleDocFileChange(e)}
                 className="hidden"
               />
               <button
                 type="button"
                 onClick={() => docInputRef.current?.click()}
-                title="Attach document"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                title="Attach document or code file (or drag & drop)"
+                className="rounded-lg p-1 sm:p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
                 aria-label="Attach document"
               >
-                <Paperclip className="h-4 w-4" />
+                <Paperclip className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPromptLibraryOpen(true)}
+                title="Prompt Library"
+                aria-label="Prompt Library"
+                className="rounded-lg p-1 sm:p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+              >
+                <BookMarked className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkflowInitialTab("workflow");
+                  setWorkflowModalOpen(true);
+                }}
+                title="Workflows, Research & Code Diff"
+                aria-label="Workflows and Research"
+                className="rounded-lg p-1 sm:p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+              >
+                <Workflow className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               </button>
 
               {store.settings.memoryEnabled !== false ? (
@@ -891,14 +1506,14 @@ export function ChatView({
                   onClick={() => setContextPreviewOpen(!contextPreviewOpen)}
                   title="Smart Context Preview"
                   aria-pressed={contextPreviewOpen}
-                  className={`rounded-lg p-1.5 transition-colors ${
+                  className={`rounded-lg p-1 sm:p-1.5 transition-colors ${
                     contextPreviewOpen
                       ? "bg-cyan-500/15 text-cyan-400"
                       : "text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
                   }`}
                   aria-label="Smart Context Preview"
                 >
-                  <Brain className="h-4 w-4" />
+                  <Brain className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 </button>
               ) : null}
 
@@ -911,25 +1526,29 @@ export function ChatView({
                     if (next) setArenaPickerOpen(true);
                     else setArenaPickerOpen(false);
                   }}
-                  title="Compare Models Side-by-Side (Arena Mode)"
+                  title="Compare or Debate Models (Arena Mode)"
                   aria-pressed={store.arenaModeEnabled}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded-lg p-1 sm:px-2 sm:py-1 text-[11px] font-medium transition-colors ${
                     store.arenaModeEnabled
                       ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/35"
                       : "text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
                   }`}
                 >
                   <Columns2 className="h-3.5 w-3.5" />
-                  <span>
-                    Compare
+                  <span className="hidden sm:inline">
+                    {arenaSubMode === "debate" && store.arenaModeEnabled ? "Debate" : "Compare"}
                     {store.arenaModeEnabled ? ` (${store.arenaSelectedModelIds.length})` : ""}
                   </span>
                 </button>
 
                 {store.arenaModeEnabled && arenaPickerOpen ? (
-                  <div className="absolute left-0 bottom-8 z-40 w-72 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-3 shadow-2xl space-y-2 text-xs">
+                  <div className="absolute right-0 sm:left-0 bottom-8 z-40 w-[min(18rem,calc(100vw-2rem))] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-3 shadow-2xl space-y-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-medium">Pick 2–4 models to compare</span>
+                      <span className="font-medium">
+                        {arenaSubMode === "debate"
+                          ? "Pick 2 models to debate"
+                          : "Pick 2–4 models to compare"}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setArenaPickerOpen(false)}
@@ -938,6 +1557,61 @@ export function ChatView({
                         Done
                       </button>
                     </div>
+                    <div className="flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setArenaSubMode("compare")}
+                        className={`flex-1 rounded-md py-1 font-medium ${
+                          arenaSubMode === "compare"
+                            ? "bg-emerald-500/15 text-emerald-400"
+                            : "text-slate-400"
+                        }`}
+                      >
+                        Compare
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setArenaSubMode("debate");
+                          if (store.arenaSelectedModelIds.length > 2) {
+                            store.setArenaSelectedModelIds((prev) => prev.slice(0, 2));
+                          }
+                        }}
+                        className={`flex-1 rounded-md py-1 font-medium ${
+                          arenaSubMode === "debate"
+                            ? "bg-cyan-500/15 text-cyan-400"
+                            : "text-slate-400"
+                        }`}
+                      >
+                        Debate
+                      </button>
+                    </div>
+                    {arenaSubMode === "debate" ? (
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>Max rounds (bounded)</span>
+                        <div className="flex gap-1">
+                          {([2, 3] as const).map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => setDebateRounds(r)}
+                              className={`rounded px-2 py-0.5 border ${
+                                debateRounds === r
+                                  ? "border-cyan-500/40 text-cyan-400"
+                                  : "border-slate-700"
+                              }`}
+                            >
+                              {r}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {store.settings.memoryEnabled !== false ? (
+                      <p className="text-[10px] text-slate-400 leading-snug">
+                        Active memory &amp; context policy applies to each compared model.
+                      </p>
+                    ) : null}
                     <div className="max-h-52 overflow-y-auto space-y-1">
                       {textChatModels.map((m) => {
                         const checked = store.arenaSelectedModelIds.includes(m.id);
@@ -976,7 +1650,7 @@ export function ChatView({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="hidden sm:flex items-center gap-2 shrink-0">
               {store.isStreaming ? (
                 <button
                   type="button"
@@ -1073,6 +1747,30 @@ export function ChatView({
         open={projectModalOpen}
         onClose={() => setProjectModalOpen(false)}
         store={store}
+      />
+
+      <PromptLibraryModal
+        open={promptLibraryOpen}
+        onClose={() => setPromptLibraryOpen(false)}
+        store={store}
+        onInsertPrompt={(text) => {
+          const next = composerText.trim() ? `${composerText}\n\n${text}` : text;
+          setComposerText(next);
+          saveDraft(draftKey, next);
+        }}
+      />
+
+      <WorkflowModal
+        key={workflowInitialTab}
+        open={workflowModalOpen}
+        onClose={() => setWorkflowModalOpen(false)}
+        store={store}
+        initialTab={workflowInitialTab}
+        onInsertResult={(text) => {
+          const next = composerText.trim() ? `${composerText}\n\n${text}` : text;
+          setComposerText(next);
+          saveDraft(draftKey, next);
+        }}
       />
     </div>
   );

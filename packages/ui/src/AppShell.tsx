@@ -14,6 +14,8 @@ import {
   Minus,
   Moon,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pin,
   Search,
   Settings,
@@ -23,7 +25,6 @@ import {
 } from "lucide-react";
 import type { CredentialVault, WorkspaceStore as StorageWorkspaceStore } from "@std-quora/storage";
 import type { NavSection } from "./mock/mockData.ts";
-import { AboutDeveloperModal } from "./components/AboutDeveloperModal.tsx";
 import { BrandIcon } from "./components/BrandIcon.tsx";
 import { CommandPaletteModal } from "./components/CommandPaletteModal.tsx";
 import { CompatibilityModal } from "./components/CompatibilityModal.tsx";
@@ -59,7 +60,6 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
   const store = useWorkspaceStore({ vault, workspaceStore });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [chatSearch, setChatSearch] = useState("");
-  const [aboutOpen, setAboutOpen] = useState(false);
   const [exportModal, setExportModal] = useState<{
     open: boolean;
     scope: "current" | "selected" | "all";
@@ -68,6 +68,7 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
   const [pendingDeleteChatId, setPendingDeleteChatId] = useState<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const isQuickMiniWindow =
     typeof window !== "undefined" &&
@@ -121,8 +122,14 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
         store.createNewChat();
       } else if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        setSidebarCollapsed(false);
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 0);
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
         e.preventDefault();
         setCommandPaletteOpen((prev) => !prev);
@@ -132,7 +139,6 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
       } else if (e.key === "Escape") {
         store.closeCompatPrompt();
         setMobileMenuOpen(false);
-        setAboutOpen(false);
         setChatMenuId(null);
         setRenamingChatId(null);
         setExportModal((prev) => ({ ...prev, open: false }));
@@ -206,7 +212,6 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
           <SettingsView
             store={store}
             platform={platform}
-            onOpenAbout={() => setAboutOpen(true)}
             onOpenExportAll={() => setExportModal({ open: true, scope: "all" })}
             onRequestClearHistory={() => setClearConfirmOpen(true)}
           />
@@ -455,6 +460,20 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
           className="hidden md:flex h-9 shrink-0 items-center justify-between px-3 border-b border-slate-200/70 dark:border-slate-800/70 bg-white dark:bg-[#0d121d] select-none"
         >
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              title={sidebarCollapsed ? "Show sidebar (Ctrl+B)" : "Hide sidebar (Ctrl+B)"}
+              aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
             <BrandIcon className="h-5 w-5" />
             <span className="text-xs font-semibold tracking-tight">{APP_CONFIG.name}</span>
             <span className="text-[10px] text-slate-400">v{APP_CONFIG.version}</span>
@@ -504,124 +523,115 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
       ) : null}
 
       <div className="flex-1 min-h-0 w-full flex flex-col md:flex-row overflow-hidden">
-        {/* Resizable Desktop Sidebar */}
-        <aside
-          aria-label="Workspace sidebar"
-          style={{ width: `${store.sidebarWidth}px` }}
-          className="hidden md:flex shrink-0 flex-col bg-white dark:bg-[#101622] relative select-none"
-        >
-          {/* Brand Header (only when desktop frameless bar is hidden, e.g. Web or tests) */}
-          {!(platform === "desktop" && store.hasDesktopWindowControls) ? (
-            <div className="flex items-center justify-between gap-2 px-3.5 py-3 border-b border-slate-200/70 dark:border-slate-800/70">
-              <button
-                type="button"
-                onClick={() => store.setActiveSection("chat")}
-                className="flex items-center gap-2.5 min-w-0 text-left"
-              >
-                <BrandIcon className="h-7 w-7 shrink-0" />
-                <span className="text-[13px] font-semibold tracking-tight truncate">
-                  {APP_CONFIG.name}
+        {/* Resizable & Collapsible Desktop Sidebar */}
+        {!sidebarCollapsed ? (
+          <aside
+            aria-label="Workspace sidebar"
+            style={{ width: `${store.sidebarWidth}px` }}
+            className="hidden md:flex shrink-0 flex-col bg-white dark:bg-[#101622] relative select-none"
+          >
+            {/* Brand Header (only when desktop frameless bar is hidden, e.g. Web or tests) */}
+            {!(platform === "desktop" && store.hasDesktopWindowControls) ? (
+              <div className="flex items-center justify-between gap-2 px-3.5 py-3 border-b border-slate-200/70 dark:border-slate-800/70">
+                <button
+                  type="button"
+                  onClick={() => store.setActiveSection("chat")}
+                  className="flex items-center gap-2.5 min-w-0 text-left"
+                >
+                  <BrandIcon className="h-7 w-7 shrink-0" />
+                  <span className="text-[13px] font-semibold tracking-tight truncate">
+                    {APP_CONFIG.name}
+                  </span>
+                </button>
+                <span className="text-[10px] font-medium text-slate-400">
+                  v{APP_CONFIG.version}
                 </span>
-              </button>
-              <span className="text-[10px] font-medium text-slate-400">v{APP_CONFIG.version}</span>
-            </div>
-          ) : null}
+              </div>
+            ) : null}
 
-          {/* New Chat Action */}
-          <div className="px-3 pt-3 pb-2">
-            <button
-              type="button"
-              onClick={() => store.createNewChat()}
-              title="New chat (Ctrl+N)"
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-slate-950 font-medium text-xs px-3 py-2 transition-colors shadow-xs"
-            >
-              <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
-              <span>New chat</span>
-            </button>
-          </div>
-
-          {/* Search + Compact Chat History */}
-          <div className="flex-1 min-h-0 flex flex-col px-3 pb-2">
-            <label className="relative block mb-2">
-              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={chatSearch}
-                onChange={(e) => setChatSearch(e.target.value)}
-                placeholder="Search (Ctrl+K)"
-                aria-label="Search chats"
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] pl-8 pr-2.5 py-1.5 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/35"
-              />
-            </label>
-            <div className="flex items-center justify-between px-1 pb-1">
-              <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                History
-              </span>
-              {store.conversations.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setExportModal({ open: true, scope: "all" })}
-                  title="Export conversations"
-                  className="text-[10px] text-slate-400 hover:text-cyan-400 transition-colors"
-                >
-                  Export
-                </button>
-              ) : null}
-            </div>
-            <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">{renderChatList()}</div>
-          </div>
-
-          {/* Workspace Navigation */}
-          <nav className="px-2.5 py-2 border-t border-slate-200/70 dark:border-slate-800/70 space-y-0.5">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = store.activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => store.setActiveSection(item.id)}
-                  className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                    active
-                      ? "bg-slate-200/80 dark:bg-slate-800/80 text-slate-950 dark:text-slate-50"
-                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/45 hover:text-slate-900 dark:hover:text-slate-100"
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="flex-1 text-left truncate">{item.label}</span>
-                  {item.id === "connections" ? (
-                    <span className="rounded-md bg-slate-200/80 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-600 dark:text-slate-300 tabular-nums">
-                      {store.connections.length}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Bottom Profile, Theme & Social Links */}
-          <div className="p-2.5 border-t border-slate-200/70 dark:border-slate-800/70 space-y-2">
-            <div className="flex items-center justify-between gap-2 px-1">
-              <span className="text-xs font-medium truncate text-slate-700 dark:text-slate-300">
-                {store.profile?.displayName ?? "Local profile"}
-              </span>
+            {/* New Chat Action */}
+            <div className="px-3 pt-3 pb-2">
               <button
                 type="button"
-                onClick={() => store.setTheme(store.theme === "dark" ? "light" : "dark")}
-                aria-label="Toggle theme"
-                title={store.theme === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
-                className="rounded-lg border border-slate-200 dark:border-slate-800 p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                onClick={() => store.createNewChat()}
+                title="New chat (Ctrl+N)"
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-slate-950 font-medium text-xs px-3 py-2 transition-colors shadow-xs"
               >
-                {store.theme === "dark" ? (
-                  <Sun className="h-3.5 w-3.5 text-emerald-400" />
-                ) : (
-                  <Moon className="h-3.5 w-3.5 text-cyan-600" />
-                )}
+                <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
+                <span>New chat</span>
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-1 pt-0.5">
+            {/* Search + Compact Chat History */}
+            <div className="flex-1 min-h-0 flex flex-col px-3 pb-2">
+              <label className="relative block mb-2">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  value={chatSearch}
+                  onChange={(e) => setChatSearch(e.target.value)}
+                  placeholder="Search (Ctrl+K)"
+                  aria-label="Search chats"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] pl-8 pr-2.5 py-1.5 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/35"
+                />
+              </label>
+              <div className="flex items-center justify-between px-1 pb-1">
+                <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                  History
+                </span>
+                {store.conversations.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setExportModal({ open: true, scope: "all" })}
+                    title="Export conversations"
+                    className="text-[10px] text-slate-400 hover:text-cyan-400 transition-colors"
+                  >
+                    Export
+                  </button>
+                ) : null}
+              </div>
+              <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">{renderChatList()}</div>
+            </div>
+
+            {/* Compact 1-Line Navigation Bar */}
+            <nav
+              aria-label="Workspace sections"
+              className="px-2.5 py-1.5 border-t border-slate-200/70 dark:border-slate-800/70 grid grid-cols-3 gap-1"
+            >
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = store.activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => store.setActiveSection(item.id)}
+                    aria-label={item.label}
+                    title={
+                      item.id === "connections"
+                        ? `${item.label} (${store.connections.length})`
+                        : item.label
+                    }
+                    className={`relative flex items-center justify-center rounded-lg py-2 transition-colors ${
+                      active
+                        ? "bg-slate-200/80 dark:bg-slate-800 text-slate-950 dark:text-slate-50"
+                        : "text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/45 hover:text-slate-900 dark:hover:text-slate-100"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {item.id === "connections" && store.connections.length > 0 ? (
+                      <span className="ml-1 rounded-full bg-slate-200/90 dark:bg-slate-700/90 px-1.5 py-0.2 text-[10px] font-medium text-slate-700 dark:text-slate-200 tabular-nums">
+                        {store.connections.length}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Compact 1-Line Bottom Bar: Social Links + Theme Mode Toggle (no profile name) */}
+            <div className="px-2.5 py-2 border-t border-slate-200/70 dark:border-slate-800/70 flex items-center justify-between gap-1">
               <div className="flex items-center gap-0.5">
                 <a
                   href={dev.github}
@@ -664,73 +674,98 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
                   <InstagramIcon className="h-3.5 w-3.5" />
                 </a>
               </div>
+
               <button
                 type="button"
-                onClick={() => setAboutOpen(true)}
-                className="text-[10px] font-medium text-slate-400 hover:text-cyan-400 truncate transition-colors"
+                onClick={() => store.setTheme(store.theme === "dark" ? "light" : "dark")}
+                aria-label="Toggle theme"
+                title={store.theme === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
+                className="rounded-lg border border-slate-200 dark:border-slate-800 p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
-                {dev.name}
+                {store.theme === "dark" ? (
+                  <Sun className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <Moon className="h-3.5 w-3.5 text-cyan-600" />
+                )}
               </button>
             </div>
-          </div>
 
-          {/* Stretchable Drag Handle */}
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize sidebar"
-            onMouseDown={() => {
-              isResizingRef.current = true;
-              document.body.style.cursor = "col-resize";
-              document.body.style.userSelect = "none";
-            }}
-            onDoubleClick={() => store.setSidebarWidth(256, true)}
-            className="absolute top-0 right-0 bottom-0 w-1 cursor-col-resize border-r border-slate-200/80 dark:border-slate-800/80 hover:border-cyan-500/60 hover:bg-cyan-500/15 transition-colors z-20"
-          />
-        </aside>
+            {/* Stretchable Drag Handle */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize sidebar"
+              onMouseDown={() => {
+                isResizingRef.current = true;
+                document.body.style.cursor = "col-resize";
+                document.body.style.userSelect = "none";
+              }}
+              onDoubleClick={() => store.setSidebarWidth(256, true)}
+              className="absolute top-0 right-0 bottom-0 w-1 cursor-col-resize border-r border-slate-200/80 dark:border-slate-800/80 hover:border-cyan-500/60 hover:bg-cyan-500/15 transition-colors z-20"
+            />
+          </aside>
+        ) : null}
 
         {/* Mobile Top Header (with Android safe-area inset support) */}
-        <header className="flex md:hidden items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#101622] px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] shrink-0">
-          <div className="flex items-center gap-2">
+        <header className="flex md:hidden items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#101622] px-3.5 pb-2.5 pt-[max(0.85rem,env(safe-area-inset-top))] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg p-1.5 text-slate-600 dark:text-slate-300"
+              className="rounded-lg p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               aria-label="Open menu"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <BrandIcon className="h-6 w-6" />
-            <span className="text-sm font-semibold">{APP_CONFIG.name}</span>
+            <BrandIcon className="h-6 w-6 shrink-0" />
+            <span className="text-sm font-semibold tracking-tight truncate">{APP_CONFIG.name}</span>
           </div>
           <button
             type="button"
             onClick={() => store.createNewChat()}
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-medium text-slate-950"
+            className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-medium text-slate-950 shrink-0"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
-            New chat
+            <span>New</span>
           </button>
         </header>
 
         {/* Mobile Drawer */}
         {mobileMenuOpen ? (
           <div className="fixed inset-0 z-50 md:hidden flex">
-            <div className="w-72 bg-white dark:bg-[#101622] border-r border-slate-200 dark:border-slate-800 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">{APP_CONFIG.name}</span>
+            <div className="w-[min(19rem,84vw)] bg-white dark:bg-[#101622] border-r border-slate-200 dark:border-slate-800 px-3 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(0.95rem,env(safe-area-inset-bottom))] flex flex-col gap-2.5 shadow-2xl">
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <BrandIcon className="h-6 w-6 shrink-0" />
+                  <span className="text-sm font-semibold truncate">{APP_CONFIG.name}</span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="text-xs text-slate-500"
+                  aria-label="Close drawer"
+                  className="rounded-lg p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
                 >
-                  Close
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="flex-1 overflow-y-auto space-y-1">{renderChatList(true)}</div>
-              <div className="border-t border-slate-200 dark:border-slate-800 pt-2 space-y-1">
+              <label className="relative block">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+                <input
+                  type="search"
+                  value={chatSearch}
+                  onChange={(e) => setChatSearch(e.target.value)}
+                  placeholder="Search chats..."
+                  aria-label="Search chats mobile"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f17] pl-8 pr-2.5 py-1.5 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/35"
+                />
+              </label>
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5">
+                {renderChatList(true)}
+              </div>
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-2 grid grid-cols-3 gap-1">
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
+                  const active = store.activeSection === item.id;
                   return (
                     <button
                       key={item.id}
@@ -739,17 +774,74 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
                         store.setActiveSection(item.id);
                         setMobileMenuOpen(false);
                       }}
-                      className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium ${
-                        store.activeSection === item.id
+                      aria-label={item.label}
+                      className={`flex items-center justify-center gap-1 rounded-lg py-2 text-xs font-medium ${
+                        active
                           ? "bg-slate-200 dark:bg-slate-800 text-slate-950 dark:text-slate-50"
-                          : "text-slate-600 dark:text-slate-300"
+                          : "text-slate-500 dark:text-slate-400"
                       }`}
                     >
-                      <Icon className="h-4 w-4" />
-                      {item.label}
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {item.id === "connections" && store.connections.length > 0 ? (
+                        <span className="rounded-full bg-slate-200 dark:bg-slate-700 px-1.5 text-[10px] tabular-nums">
+                          {store.connections.length}
+                        </span>
+                      ) : null}
                     </button>
                   );
                 })}
+              </div>
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-2 flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1">
+                  <a
+                    href={dev.github}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Developer GitHub"
+                    className="rounded-lg p-1.5 text-slate-400 hover:text-slate-100"
+                  >
+                    <GitHubIcon className="h-3.5 w-3.5" />
+                  </a>
+                  <a
+                    href={dev.linkedin}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Developer LinkedIn"
+                    className="rounded-lg p-1.5 text-slate-400 hover:text-slate-100"
+                  >
+                    <LinkedInIcon className="h-3.5 w-3.5" />
+                  </a>
+                  <a
+                    href={dev.telegram}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Developer Telegram"
+                    className="rounded-lg p-1.5 text-slate-400 hover:text-slate-100"
+                  >
+                    <TelegramIcon className="h-3.5 w-3.5" />
+                  </a>
+                  <a
+                    href={dev.instagram}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Developer Instagram"
+                    className="rounded-lg p-1.5 text-slate-400 hover:text-slate-100"
+                  >
+                    <InstagramIcon className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => store.setTheme(store.theme === "dark" ? "light" : "dark")}
+                  aria-label="Toggle theme mobile"
+                  className="rounded-lg border border-slate-200 dark:border-slate-800 p-1.5 text-slate-500"
+                >
+                  {store.theme === "dark" ? (
+                    <Sun className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5 text-cyan-600" />
+                  )}
+                </button>
               </div>
             </div>
             <button
@@ -876,7 +968,6 @@ export function AppShell({ platform, vault, workspaceStore }: AppShellProps): Re
         </div>
       ) : null}
       <ProfileLoginModal store={store} />
-      <AboutDeveloperModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   );
 }

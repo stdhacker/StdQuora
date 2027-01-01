@@ -138,6 +138,7 @@ Commit: `680b5a7` · Tag: `v3.1.0`
 #### Bug Fixes
 
 - Fixed `packages/ui/src/components/BrandIcon.tsx` using React `useId()` for SVG gradient IDs (`stdq-bg-*`, `stdq-rim-*`, `stdq-q-*`, `stdq-core-*`) so hidden `md:flex` desktop elements no longer break SVG gradient rendering on Android/mobile viewports.
+- Fixed mobile header `z-index` stacking (`relative z-30` on `<header>`), anchored mobile Persona/Project/Compare popovers inside viewport bounds (`fixed inset-x-3 ... sm:absolute`), and constrained Arena comparison cards and `CodeBlock` wrappers (`min-w-0 max-w-full overflow-hidden`, `grid-cols-1`) in `packages/ui/src/views/ChatView.tsx` and `packages/ui/src/components/CodeBlock.tsx` to prevent overlap and right-edge clipping on mobile.
 - Wired `settings.streamResponses`, `settings.autoRefreshUsage`, `settings.lowQuotaWarningPct` (against `localLimits`), and `pendingProjectId` (pre-first-message project assignment) in `packages/ui/src/state/useWorkspaceStore.ts`.
 - Fixed `onConnectionHealthChange` notification labels to look up the exact failing connection (`connId`) via `connectionsRef.current`.
 - Updated `README.md` badges, artifact names, shortcuts, and feature highlights for `v3.1.0`.

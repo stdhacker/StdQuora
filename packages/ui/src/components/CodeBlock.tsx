@@ -16,7 +16,7 @@ export function CodeBlock({ language, code }: CodeBlockProps): React.ReactElemen
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-950 text-slate-100 shadow-xs">
+    <div className="my-3 max-w-full min-w-0 overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-950 text-slate-100 shadow-xs">
       <div className="flex items-center justify-between border-b border-slate-800/90 bg-slate-900/70 px-3.5 py-1.5 text-[11px] text-slate-400">
         <span className="font-mono tracking-tight">{language || "code"}</span>
         <button
@@ -29,7 +29,7 @@ export function CodeBlock({ language, code }: CodeBlockProps): React.ReactElemen
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
       </div>
-      <pre className="overflow-x-auto p-3.5 text-[13px] leading-relaxed font-mono text-slate-200">
+      <pre className="max-w-full overflow-x-auto p-3.5 text-[13px] leading-relaxed font-mono text-slate-200">
         <code>{code}</code>
       </pre>
     </div>

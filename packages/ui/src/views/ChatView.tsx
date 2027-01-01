@@ -376,8 +376,8 @@ export function ChatView({
           </div>
         </div>
       ) : null}
-      {/* Restraint Header Bar */}
-      <header className="flex items-center justify-between gap-3 px-4 md:px-6 py-2.5 border-b border-slate-200/70 dark:border-slate-800/70 bg-white/70 dark:bg-[#101622]/70 backdrop-blur-xs shrink-0">
+      {/* Restraint Header Bar (z-30 ensures header popovers always stack above chat stream actions) */}
+      <header className="relative z-30 flex items-center justify-between gap-2 sm:gap-3 px-3.5 sm:px-4 md:px-6 py-2.5 border-b border-slate-200/70 dark:border-slate-800/70 bg-white/70 dark:bg-[#101622]/70 backdrop-blur-xs shrink-0">
         <div className="min-w-0 flex items-center gap-2">
           {renamingHeader && store.activeConversation ? (
             <form
@@ -434,7 +434,7 @@ export function ChatView({
             {personaMenuOpen ? (
               <div
                 role="listbox"
-                className="absolute right-0 top-8 z-40 w-[min(17rem,calc(100vw-2rem))] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-1.5 shadow-2xl space-y-0.5 text-xs"
+                className="fixed inset-x-3 top-28 z-50 sm:absolute sm:inset-x-auto sm:right-0 sm:top-8 sm:w-68 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-1.5 shadow-2xl space-y-0.5 text-xs"
               >
                 <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">
                   System Persona
@@ -509,7 +509,7 @@ export function ChatView({
                 {projectMenuOpen ? (
                   <div
                     role="listbox"
-                    className="absolute right-0 top-8 z-40 w-[min(16rem,calc(100vw-2rem))] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-1.5 shadow-2xl space-y-0.5 text-xs"
+                    className="fixed inset-x-3 top-28 z-50 sm:absolute sm:inset-x-auto sm:right-0 sm:top-8 sm:w-64 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-1.5 shadow-2xl space-y-0.5 text-xs"
                   >
                     <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-slate-400">
                       Link Chat to Project
@@ -687,7 +687,7 @@ export function ChatView({
           const el = e.currentTarget;
           isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
         }}
-        className="flex-1 overflow-y-auto px-4 md:px-6 py-6"
+        className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 sm:px-4 md:px-6 py-5 sm:py-6"
       >
         <div
           className={`${
@@ -696,7 +696,7 @@ export function ChatView({
               : store.settings.messageWidth === "wide"
                 ? "max-w-5xl"
                 : "max-w-3xl"
-          } mx-auto`}
+          } mx-auto min-w-0`}
         >
           {store.activeMessages.length === 0 ? (
             <div className="py-16 md:py-24 flex flex-col items-center text-center space-y-5">
@@ -1000,25 +1000,25 @@ export function ChatView({
 
           {/* Side-by-Side Arena Comparison View */}
           {store.arenaComparison ? (
-            <div className="mt-6 space-y-3 rounded-2xl border border-cyan-500/30 bg-white/70 dark:bg-[#101622]/90 p-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-semibold text-cyan-400">
-                  <Columns2 className="h-4 w-4" />
-                  <span>
+            <div className="mt-6 space-y-3 rounded-2xl border border-cyan-500/30 bg-white/70 dark:bg-[#101622]/90 p-3 sm:p-4 min-w-0 max-w-full overflow-hidden">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-cyan-400 min-w-0">
+                  <Columns2 className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
                     Side-by-Side Model Comparison ({store.arenaComparison.results.length} models)
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={store.dismissArenaComparison}
-                  className="text-xs text-slate-400 hover:text-slate-200"
+                  className="text-xs text-slate-400 hover:text-slate-200 shrink-0"
                 >
                   Dismiss
                 </button>
               </div>
 
               <div
-                className={`grid gap-3 ${
+                className={`grid grid-cols-1 gap-3 min-w-0 ${
                   store.arenaComparison.results.length === 2
                     ? "md:grid-cols-2"
                     : "md:grid-cols-2 lg:grid-cols-3"
@@ -1027,7 +1027,7 @@ export function ChatView({
                 {store.arenaComparison.results.map((res) => (
                   <div
                     key={res.modelId}
-                    className="flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b0f17] p-3.5 space-y-2.5"
+                    className="flex flex-col min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b0f17] p-3 sm:p-3.5 space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 dark:border-slate-800 pb-2">
                       <div className="min-w-0">
@@ -1037,7 +1037,7 @@ export function ChatView({
                         </div>
                       </div>
                       <span
-                        className={`text-[10px] font-medium ${
+                        className={`text-[10px] font-medium shrink-0 ${
                           res.status === "done"
                             ? "text-emerald-500"
                             : res.status === "error"
@@ -1053,7 +1053,7 @@ export function ChatView({
                       </span>
                     </div>
 
-                    <div className="flex-1 max-h-80 overflow-y-auto text-xs">
+                    <div className="flex-1 min-w-0 max-h-80 overflow-y-auto overflow-x-hidden break-words text-xs">
                       {res.error ? (
                         <p className="text-rose-500">{res.error}</p>
                       ) : res.text ? (
@@ -1542,7 +1542,7 @@ export function ChatView({
                 </button>
 
                 {store.arenaModeEnabled && arenaPickerOpen ? (
-                  <div className="absolute right-0 sm:left-0 bottom-8 z-40 w-[min(18rem,calc(100vw-2rem))] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-3 shadow-2xl space-y-2 text-xs">
+                  <div className="fixed inset-x-3 bottom-24 z-50 sm:absolute sm:inset-x-auto sm:left-0 sm:bottom-8 sm:w-72 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141b29] p-3 shadow-2xl space-y-2 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-medium">
                         {arenaSubMode === "debate"
